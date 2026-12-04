@@ -1,52 +1,94 @@
-name: Nember HiveOS release
+name: Nember CUDA 12.4 — HiveOS release
+
 on:
   push:
+    branches: [main]
     paths:
       - '.github/workflows/nember-release.yml'
+      - 'NEMB/build/**'
       - 'NEMB/hiveos/**'
+      - 'NEMB/tests/**'
   workflow_dispatch:
+
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: nember-hiveos-release
+  cancel-in-progress: false
+
 jobs:
-  package:
-    runs-on: ubuntu-latest
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - name: Fetch official version and validate digest
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
+        with:
+          persist-credentials: false
+      - name: Validate HiveOS integration without a GPU
         run: |
           set -euo pipefail
-          gh api --paginate repos/nember-coin/nember-miner/releases > releases.json
-          python3 - <<'PY'
-          import json, re, os
-          releases=json.load(open('releases.json'))
-          candidates=[r for r in releases if re.fullmatch(r'v?1\.2\.7(?:-mainnet)?',r['tag_name'])]
-          assert len(candidates)==1, 'Expected exactly one upstream 1.2.7 release'
-          r=candidates[0]
-          assets=[a for a in r['assets'] if 'linux' in a['name'].lower() and a['name'].endswith(('.tar.gz','.tgz','.tar.xz')) and ('x64' in a['name'] or 'amd64' in a['name'] or 'x86_64' in a['name'])]
-          assert len(assets)==1, 'Ambiguous or missing Linux archive'
-          a=assets[0]
-          digest=a.get('digest') or ''
-          assert re.fullmatch(r'sha256:[a-f0-9]{64}',digest), 'Missing upstream GitHub SHA256; refusing unverified binary'
-          with open(os.environ['GITHUB_ENV'],'a') as f:
-              f.write('ASSET_URL='+a['browser_download_url']+'\nASSET_SHA='+digest[7:]+'\nUPSTREAM_TAG='+r['tag_name']+'\n')
-          PY
-          curl --fail --location --retry 3 "$ASSET_URL" -o /tmp/nember-upstream.tar
-          bash NEMB/hiveos/build-package.sh /tmp/nember-upstream.tar "$ASSET_SHA"
-          mv NEMB/hiveos/nember-gpu-1.2.7.tar.gz nember-gpu-1.2.7-hive.1.tar.gz
-          sha256sum nember-gpu-1.2.7-hive.1.tar.gz > SHA256SUMS.txt
-          tar -tzf nember-gpu-1.2.7-hive.1.tar.gz
-          mkdir /tmp/nember-check
-          tar -xzf nember-gpu-1.2.7-hive.1.tar.gz -C /tmp/nember-check
-          bin=$(find /tmp/nember-check -type f -name nember-miner -print -quit)
-          readelf --version-info "$bin" > ABI.txt
-          file "$bin" >> ABI.txt
-          git clone --depth 1 --branch "$UPSTREAM_TAG" --recurse-submodules --shallow-submodules https://github.com/nember-coin/nember-miner.git /tmp/nember-source
-          tar --exclude=.git -czf nember-upstream-source.tar.gz -C /tmp nember-source
-      - name: Publish experimental package
+          for script in NEMB/hiveos/*.sh NEMB/build/*.sh; do bash -n "$script"; done
+          python3 -m unittest discover -s NEMB/tests -v
+      - name: Build pinned upstream for CUDA 12.4 and Ubuntu 20.04
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/NEMB/dist/upstream"
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/repo:ro" \
+            --volume "$GITHUB_WORKSPACE/NEMB/dist/upstream:/output" \
+            --workdir /repo \
+            nvidia/cuda:12.4.1-devel-ubuntu20.04@sha256:c5144b2bf43b85a7f152dd251199167530d617cf15e215edc9054ff37a472695 \
+            bash NEMB/build/build-cuda.sh /output
+      - name: Assemble and verify the HiveOS package
+        run: |
+          set -euo pipefail
+          upstream="$GITHUB_WORKSPACE/NEMB/dist/upstream"
+          archive="$upstream/nember-miner-1.2.7-cuda12.4.1-linux-x86_64.tar.gz"
+          digest=$(sha256sum "$archive" | cut -d ' ' -f 1)
+          bash NEMB/hiveos/build-package.sh "$archive" "$digest" "$GITHUB_WORKSPACE/NEMB/dist/release"
+          cp "$upstream/nember-source-1.2.7.tar.gz" "$upstream/ABI.txt" "$upstream/BUILD.json" NEMB/dist/release/
+          tar -czf NEMB/dist/release/BUILD-REPORTS.tar.gz -C "$upstream" \
+            EMBERPOW-TEST.txt VERSION.txt HELP.txt DEPENDENCIES.txt \
+            CUDA-ARCHITECTURES.txt SOURCE-SUBMODULES.txt BUILD-PACKAGES.txt SOURCE-BUILD-SHA256SUMS.txt
+          cp NEMB/FLIGHT-SHEET.md NEMB/RELEASE-NOTES.md NEMB/dist/release/
+          python3 NEMB/build/verify-release.py NEMB/dist/release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nember-cuda124-hiveos-release
+          path: NEMB/dist/release/
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    needs: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: nember-cuda124-hiveos-release
+          path: dist
+      - name: Publish versioned prerelease without replacing an old asset
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create nember-v1.2.7-hive.1 nember-gpu-1.2.7-hive.1.tar.gz SHA256SUMS.txt ABI.txt nember-upstream-source.tar.gz --prerelease --title "Nember GPU 1.2.7 HiveOS experimental" --notes "Official upstream binary, SHA256 verified. HiveOS wrapper; GPU, driver 550.142, GLIBC and pool shares not yet validated. See ABI.txt. Not a CUDA 12.4 rebuild."
+          set -euo pipefail
+          tag=nember-v1.2.7-hive.1
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $tag already exists. Increment the version to publish new files."
+            exit 1
+          fi
+          gh release create "$tag" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --draft \
+            --prerelease \
+            --title "NEMB 1.2.7-hive.1 — CUDA 12.4 / HiveOS (experimental)" \
+            --notes-file NEMB/RELEASE-NOTES.md
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease

@@ -2,6 +2,9 @@
 
 Chaque dossier à la racine contient **tous les fichiers de son coin** : code, installation Hive OS, tests et documentation.
 
+Les missions et règles de l'agent spécialisé NVIDIA CUDA/HiveOS sont définies
+dans [AGENTS.md](AGENTS.md) : compatibilité, versions, validation et publication.
+
 | Coin | Dossier | Statut |
 | --- | --- | --- |
 | RigorChain / ORU | [ORU/](ORU/) | Code PoW indépendant de référence en développement ; pas encore de mineur GPU Hive OS complet |
