@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - '.github/workflows/nember-release.yml'
+      - 'NEMB/hiveos/**'
   workflow_dispatch:
 permissions:
   contents: write
@@ -33,8 +34,8 @@ jobs:
               f.write('ASSET_URL='+a['browser_download_url']+'\nASSET_SHA='+digest[7:]+'\nUPSTREAM_TAG='+r['tag_name']+'\n')
           PY
           curl --fail --location --retry 3 "$ASSET_URL" -o /tmp/nember-upstream.tar
-          bash nember-gpu/build-package.sh /tmp/nember-upstream.tar "$ASSET_SHA"
-          mv nember-gpu/nember-gpu-1.2.7.tar.gz nember-gpu-1.2.7-hive.1.tar.gz
+          bash NEMB/hiveos/build-package.sh /tmp/nember-upstream.tar "$ASSET_SHA"
+          mv NEMB/hiveos/nember-gpu-1.2.7.tar.gz nember-gpu-1.2.7-hive.1.tar.gz
           sha256sum nember-gpu-1.2.7-hive.1.tar.gz > SHA256SUMS.txt
           tar -tzf nember-gpu-1.2.7-hive.1.tar.gz
           mkdir /tmp/nember-check
