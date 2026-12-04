@@ -1,0 +1,104 @@
+name: Nember CUDA 12.8 — Blackwell HiveOS release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/nember-blackwell-release.yml'
+      - 'NEMB/build/**'
+      - 'NEMB/hiveos/**'
+      - 'NEMB/tests/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nember-blackwell-hiveos-release
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    outputs:
+      needed: ${{ steps.check.outputs.needed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate HiveOS profiles and package conventions
+        run: |
+          set -euo pipefail
+          for script in NEMB/hiveos/*.sh NEMB/build/*.sh; do bash -n "$script"; done
+          python3 -m unittest discover -s NEMB/tests -v
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 NEMB/build/release-status.py nember-v1.2.7-cuda12.8-hive.1
+
+  package:
+    needs: validate
+    if: needs.validate.outputs.needed == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the official CUDA 12.8.1 binary and its Blackwell code
+        run: |
+          set -euo pipefail
+          bash NEMB/build/prepare-cuda128.sh "$GITHUB_WORKSPACE/NEMB/dist/cuda128-upstream"
+      - name: Assemble and verify the Blackwell HiveOS package
+        run: |
+          set -euo pipefail
+          upstream="$GITHUB_WORKSPACE/NEMB/dist/cuda128-upstream"
+          output="$GITHUB_WORKSPACE/NEMB/dist/cuda128-release"
+          archive="$upstream/nember-miner-1.2.7-cuda12.8.1-linux-x86_64.tar.gz"
+          digest=$(sha256sum "$archive" | cut -d ' ' -f 1)
+          bash NEMB/hiveos/build-package.sh "$archive" "$digest" "$output" cuda128
+          cp "$upstream/nember-source-1.2.7.tar.gz" "$upstream/ABI.txt" "$upstream/BUILD.json" "$output/"
+          tar -czf "$output/BUILD-REPORTS.tar.gz" -C "$upstream" \
+            VERSION.txt HELP.txt DEPENDENCIES.txt CUDA-ARCHITECTURES.txt \
+            SOURCE-SUBMODULES.txt INSPECTION-SHA256SUMS.txt
+          cp NEMB/FLIGHT-SHEET-CUDA128.md "$output/FLIGHT-SHEET.md"
+          cp NEMB/RELEASE-NOTES-CUDA128.md "$output/RELEASE-NOTES.md"
+          python3 NEMB/build/verify-release.py "$output" cuda128
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nember-cuda128-hiveos-release
+          path: NEMB/dist/cuda128-release/
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    needs: package
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: nember-cuda128-hiveos-release
+          path: dist
+      - name: Publish the separate Blackwell prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=nember-v1.2.7-cuda12.8-hive.1
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists. Increment the version to publish new files."
+            exit 1
+          fi
+          gh release create "$tag" dist/* \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --draft --prerelease \
+            --title "NEMB 1.2.7_cuda12.8_hive.1 — RTX 50xx / HiveOS (experimental)" \
+            --notes-file NEMB/RELEASE-NOTES-CUDA128.md
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease

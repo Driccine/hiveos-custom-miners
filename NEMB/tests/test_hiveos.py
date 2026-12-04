@@ -219,26 +219,37 @@ class StatisticsTests(unittest.TestCase):
 
 
 class PackagingTests(unittest.TestCase):
-    def make_source(self, root):
+    def make_source(self, root, profile="cuda124", metadata_overrides=None):
         source = root / "source"
         source.mkdir()
         shutil.copyfile("/bin/true", str(source / "nember-miner"))
         (source / "LICENSE").write_text("Test fixture GPL text\n")
         (source / "LICENSE-ethash.txt").write_text("Test fixture Apache text\n")
-        (source / "build-info.json").write_text(json.dumps({
+        metadata = {
             "upstream_version": "1.2.7", "cuda_version": "12.4.1",
             "upstream_commit": "f73165a8da4d3ab8bfb6cd893684494f4b3ec545",
             "gpu_mining_tested": False,
-        }))
+        }
+        if profile == "cuda128":
+            metadata.update({
+                "cuda_version": "12.8.1", "provenance_kind": "upstream-binary-wrapper",
+                "binary_sha256": hashlib.sha256((source / "nember-miner").read_bytes()).hexdigest(),
+                "upstream_archive_sha256": "4789dc44f33549db0296427c338275ecd38a9932bab6bcff0490bd6c8f577e19",
+            })
+        if metadata_overrides:
+            metadata.update(metadata_overrides)
+        (source / "build-info.json").write_text(json.dumps(metadata))
         archive = root / "source.tar.gz"
         with tarfile.open(str(archive), "w:gz") as bundle:
             bundle.add(str(source), arcname="source")
         return archive
 
-    def package(self, archive, output, checksum=None):
+    def package(self, archive, output, checksum=None, profile=None):
         digest = checksum or hashlib.sha256(archive.read_bytes()).hexdigest()
-        return subprocess.run(["bash", str(HIVEOS / "build-package.sh"), str(archive), digest, str(output)],
-                              capture_output=True, text=True, timeout=15)
+        command = ["bash", str(HIVEOS / "build-package.sh"), str(archive), digest, str(output)]
+        if profile is not None:
+            command.append(profile)
+        return subprocess.run(command, capture_output=True, text=True, timeout=15)
 
     def test_installable_layout_licenses_metadata_and_repeatability(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -261,14 +272,66 @@ class PackagingTests(unittest.TestCase):
 
     def test_filename_matches_the_official_hive_custom_get_parser(self):
         # Primary source: minershive/hiveos-linux hive/miners/custom/custom-get.
-        filename = "nember-gpu-1.2.7_hive.1.tar.gz"
         parser = ('basename=$(basename -s .tar.gz "$1"); '
                   'version=$(echo "$basename" | awk -F "-" \'{ print $NF }\'); '
                   'miner=$(echo "$basename" | sed "s/-$version$//"); '
                   'printf "%s\\n%s\\n" "$miner" "$version"')
-        result = subprocess.run(["bash", "-c", parser, "bash", filename],
-                                capture_output=True, text=True, check=True)
-        self.assertEqual(result.stdout.splitlines(), ["nember-gpu", "1.2.7_hive.1"])
+        for version in ("1.2.7_hive.1", "1.2.7_cuda12.8_hive.1"):
+            with self.subTest(version=version):
+                filename = "nember-gpu-" + version + ".tar.gz"
+                result = subprocess.run(["bash", "-c", parser, "bash", filename],
+                                        capture_output=True, text=True, check=True)
+                self.assertEqual(result.stdout.splitlines(), ["nember-gpu", version])
+
+    def test_cuda128_has_its_own_manifest_and_preserves_legacy_source(self):
+        source_manifest = (HIVEOS / "h-manifest.conf").read_bytes()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            archive = self.make_source(root, profile="cuda128")
+            result = self.package(archive, root / "output", profile="cuda128")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            artifact = root / "output" / "nember-gpu-1.2.7_cuda12.8_hive.1.tar.gz"
+            with tarfile.open(str(artifact)) as bundle:
+                manifest = bundle.extractfile("nember-gpu/h-manifest.conf").read()
+                expected_manifest = source_manifest.replace(b"CUSTOM_VERSION=1.2.7_hive.1\n",
+                                                            b"CUSTOM_VERSION=1.2.7_cuda12.8_hive.1\n")
+                self.assertEqual(manifest, expected_manifest)
+                metadata = json.load(bundle.extractfile("nember-gpu/vendor/build-info.json"))
+                binary = bundle.extractfile("nember-gpu/vendor/nember-miner").read()
+                self.assertEqual(metadata["cuda_version"], "12.8.1")
+                self.assertEqual(metadata["binary_sha256"], hashlib.sha256(binary).hexdigest())
+                flight_sheet = HIVEOS.parent / "FLIGHT-SHEET-CUDA128.md"
+                if flight_sheet.is_file():
+                    self.assertEqual(bundle.extractfile("nember-gpu/FLIGHT-SHEET.md").read(),
+                                     flight_sheet.read_bytes())
+                else:
+                    self.assertNotIn("nember-gpu/FLIGHT-SHEET.md", bundle.getnames())
+            self.assertEqual((HIVEOS / "h-manifest.conf").read_bytes(), source_manifest)
+            # A CUDA 12.8 binary must never receive the default CUDA 12.4 version.
+            wrong_profile = self.package(archive, root / "legacy")
+            self.assertNotEqual(wrong_profile.returncode, 0)
+            self.assertIn("CUDA 12.4.1", wrong_profile.stderr)
+
+    def test_cuda128_rejects_mismatched_metadata_or_binary(self):
+        for key, value in (("cuda_version", "12.4.1"), ("upstream_version", "1.2.6"),
+                           ("upstream_commit", "0" * 40), ("provenance_kind", "source-build"),
+                           ("provenance_kind", None), ("upstream_archive_sha256", "0" * 64),
+                           ("binary_sha256", "0" * 64), ("binary_sha256", None)):
+            with self.subTest(key=key, value=value), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                archive = self.make_source(root, profile="cuda128", metadata_overrides={key: value})
+                result = self.package(archive, root / "output", profile="cuda128")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse((root / "output" / "nember-gpu-1.2.7_cuda12.8_hive.1.tar.gz").exists())
+
+    def test_unknown_profile_cannot_fall_back_to_legacy(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            archive = self.make_source(root)
+            result = self.package(archive, root / "output", profile="cuda129")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("profil inconnu", result.stderr)
+            self.assertFalse((root / "output").exists())
 
     def test_corrupt_input_and_path_traversal_are_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -11,7 +11,7 @@ dans [AGENTS.md](AGENTS.md) : compatibilité, versions, validation et publicatio
 | Quantus / QTC | [QTC/](QTC/) | Wrapper Hive OS expérimental ; binaire `quantus-miner` non inclus |
 | Daler / DLR | [DLR/](DLR/) | Custom Miner NVIDIA pour Crypto Connection, test des shares sur rig à confirmer · [Archive HiveOS](https://raw.githubusercontent.com/Driccine/hiveos-custom-miners/680bdcc7a50db6c8e3bb80152ec8790b5fb6f3ce/DLR/dlr-cc-1.0.0.tar.gz) |
 | Neural Engine Byte / NEB | [NEB/](NEB/) | Aria Energy NVIDIA et package officiel pour HiveOS · téléchargement avec vérification SHA-256 |
-| Nember / NEMB | [NEMB/](NEMB/) | [Archive HiveOS 1.2.7_hive.1 publiée](https://github.com/Driccine/hiveos-custom-miners/releases/download/nember-v1.2.7-hive.1/nember-gpu-1.2.7_hive.1.tar.gz) · CUDA 12.4.1 · [Flight Sheet](NEMB/FLIGHT-SHEET.md) · GPU/shares à valider |
+| Nember / NEMB | [NEMB/](NEMB/) | [Archive CUDA 12.4 publiée](https://github.com/Driccine/hiveos-custom-miners/releases/download/nember-v1.2.7-hive.1/nember-gpu-1.2.7_hive.1.tar.gz) · [Flight Sheet CUDA 12.4](NEMB/FLIGHT-SHEET.md) · Profil CUDA 12.8 / RTX 50xx distinct : [Flight Sheet](NEMB/FLIGHT-SHEET-CUDA128.md), publication automatisée · GPU/shares Blackwell à valider |
 
 ## Structure
 

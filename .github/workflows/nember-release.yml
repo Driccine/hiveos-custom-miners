@@ -18,7 +18,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  release-status:
+    runs-on: ubuntu-22.04
+    outputs:
+      needed: ${{ steps.check.outputs.needed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 NEMB/build/release-status.py nember-v1.2.7-hive.1
   build:
+    needs: release-status
+    if: needs.release-status.outputs.needed == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
