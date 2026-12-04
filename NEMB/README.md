@@ -9,7 +9,7 @@ les kernels ne sont pas présentés comme une nouvelle optimisation.
 
 | Élément | Valeur |
 | --- | --- |
-| Version de l'intégration | `1.2.7-hive.1` |
+| Version de l'intégration | `1.2.7_hive.1` |
 | Nom dans HiveOS | `nember-gpu` |
 | GPU ciblés | NVIDIA RTX 20xx, 30xx, 40xx — validation sur rig requise |
 | Pilote Linux ciblé | `550.142` ; base du profil CUDA : `550.54.15` |

@@ -1,6 +1,6 @@
 # Flight Sheet NEMB — pool officielle SOLO
 
-Profil NVIDIA CUDA 12.4.1, intégration `1.2.7-hive.1`.
+Profil NVIDIA CUDA 12.4.1, intégration `1.2.7_hive.1`.
 Archive expérimentale : premier essai sur un rig, validation des shares requise.
 
 ## Flight Sheet
@@ -27,7 +27,7 @@ Archive expérimentale : premier essai sur un rig, validation des shares requise
 Vérifier que cette release a été publiée avec succès avant de l'utiliser :
 
 ```text
-https://github.com/Driccine/hiveos-custom-miners/releases/download/nember-v1.2.7-hive.1/nember-gpu-1.2.7-hive.1.tar.gz
+https://github.com/Driccine/hiveos-custom-miners/releases/download/nember-v1.2.7-hive.1/nember-gpu-1.2.7_hive.1.tar.gz
 ```
 
 **Extra config arguments :**

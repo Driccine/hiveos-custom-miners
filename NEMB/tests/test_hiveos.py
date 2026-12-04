@@ -139,6 +139,23 @@ class ConfigurationTests(unittest.TestCase):
                     process.kill()
                     process.communicate(timeout=5)
 
+    def test_sourced_nonexported_hive_variables_are_forwarded(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            config = Path(temporary) / "args.json"
+            env = dict(os.environ)
+            for name in ("CUSTOM_TEMPLATE", "CUSTOM_URL", "CUSTOM_USER_CONFIG", "CUSTOM_CONFIG_FILENAME"):
+                env.pop(name, None)
+            script = ('CUSTOM_TEMPLATE="$1"; CUSTOM_CONFIG_FILENAME="$2"; '
+                      'CUSTOM_URL="pool.nember.org:6364"; CUSTOM_USER_CONFIG="--gpu-load 60"; '
+                      'source "$3"')
+            result = subprocess.run(["bash", "-c", script, "bash", WALLET, str(config),
+                                     str(HIVEOS / "h-config.sh")], env=env,
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            payload = json.loads(config.read_text())
+            self.assertEqual(payload["wallet"], WALLET)
+            self.assertEqual(payload["extra"], ["--gpu-load", "60"])
+
 
 class StatisticsTests(unittest.TestCase):
     def test_units_pci_mapping_temperatures_and_shares(self):
@@ -230,7 +247,7 @@ class PackagingTests(unittest.TestCase):
             first = root / "first"
             result = self.package(archive, first)
             self.assertEqual(result.returncode, 0, result.stderr)
-            artifact = first / "nember-gpu-1.2.7-hive.1.tar.gz"
+            artifact = first / "nember-gpu-1.2.7_hive.1.tar.gz"
             with tarfile.open(str(artifact)) as bundle:
                 names = bundle.getnames()
                 for name in ["h-manifest.conf", "hiveos.py", "h-run.sh", "vendor/nember-miner",
@@ -241,6 +258,17 @@ class PackagingTests(unittest.TestCase):
             second = root / "second"
             self.assertEqual(self.package(archive, second).returncode, 0)
             self.assertEqual(artifact.read_bytes(), (second / artifact.name).read_bytes())
+
+    def test_filename_matches_the_official_hive_custom_get_parser(self):
+        # Primary source: minershive/hiveos-linux hive/miners/custom/custom-get.
+        filename = "nember-gpu-1.2.7_hive.1.tar.gz"
+        parser = ('basename=$(basename -s .tar.gz "$1"); '
+                  'version=$(echo "$basename" | awk -F "-" \'{ print $NF }\'); '
+                  'miner=$(echo "$basename" | sed "s/-$version$//"); '
+                  'printf "%s\\n%s\\n" "$miner" "$version"')
+        result = subprocess.run(["bash", "-c", parser, "bash", filename],
+                                capture_output=True, text=True, check=True)
+        self.assertEqual(result.stdout.splitlines(), ["nember-gpu", "1.2.7_hive.1"])
 
     def test_corrupt_input_and_path_traversal_are_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:

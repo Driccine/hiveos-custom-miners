@@ -10,7 +10,7 @@ import tarfile
 
 
 def verify(directory):
-    package = directory / 'nember-gpu-1.2.7-hive.1.tar.gz'
+    package = directory / 'nember-gpu-1.2.7_hive.1.tar.gz'
     required = ('nember-source-1.2.7.tar.gz', 'BUILD.json', 'ABI.txt',
                 'BUILD-REPORTS.tar.gz', 'FLIGHT-SHEET.md', 'RELEASE-NOTES.md')
     for name in required:
@@ -44,7 +44,7 @@ def verify(directory):
             if 'nember-gpu/' + name not in paths:
                 raise ValueError('Missing HiveOS package file: ' + name)
         manifest = archive.extractfile('nember-gpu/h-manifest.conf').read().decode()
-        if not re.search(r'^CUSTOM_VERSION=[\'"]?1\.2\.7-hive\.1[\'"]?$', manifest, re.M):
+        if not re.search(r'^CUSTOM_VERSION=[\'"]?1\.2\.7_hive\.1[\'"]?$', manifest, re.M):
             raise ValueError('Manifest version differs from release version')
         member = archive.getmember('nember-gpu/vendor/nember-miner')
         if member.mode & 0o111 == 0:

@@ -11,7 +11,7 @@ import sys
 import tarfile
 import tempfile
 
-VERSION = "1.2.7-hive.1"
+VERSION = "1.2.7_hive.1"
 UPSTREAM_COMMIT = "f73165a8da4d3ab8bfb6cd893684494f4b3ec545"
 
 
@@ -49,6 +49,9 @@ def unpack(archive, destination):
 
 
 def build(archive, checksum, output):
+    # Hive custom-get separates miner/version at the final hyphen.
+    if "-" in VERSION:
+        raise ValueError("la version du package HiveOS ne peut pas contenir de tiret")
     if not re.fullmatch(r"[0-9a-fA-F]{64}", checksum) or sha256(archive) != checksum.lower():
         raise ValueError("SHA256 de l'archive source incorrect")
     scripts = Path(__file__).resolve().parent

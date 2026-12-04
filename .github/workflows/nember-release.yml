@@ -15,7 +15,7 @@ permissions:
 
 concurrency:
   group: nember-hiveos-release
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -89,6 +89,6 @@ jobs:
             --target "$GITHUB_SHA" \
             --draft \
             --prerelease \
-            --title "NEMB 1.2.7-hive.1 — CUDA 12.4 / HiveOS (experimental)" \
+            --title "NEMB 1.2.7_hive.1 — CUDA 12.4 / HiveOS (experimental)" \
             --notes-file NEMB/RELEASE-NOTES.md
           gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
