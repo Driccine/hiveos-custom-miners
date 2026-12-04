@@ -8,6 +8,7 @@ Chaque dossier à la racine contient **tous les fichiers de son coin** : code, i
 | Quantus / QTC | [QTC/](QTC/) | Wrapper Hive OS expérimental ; binaire `quantus-miner` non inclus |
 | Daler / DLR | [DLR/](DLR/) | Custom Miner NVIDIA pour Crypto Connection, test des shares sur rig à confirmer · [Archive HiveOS](https://raw.githubusercontent.com/Driccine/hiveos-custom-miners/680bdcc7a50db6c8e3bb80152ec8790b5fb6f3ce/DLR/dlr-cc-1.0.0.tar.gz) |
 | Neural Engine Byte / NEB | [NEB/](NEB/) | Aria Energy NVIDIA et package officiel pour HiveOS · téléchargement avec vérification SHA-256 |
+| Nember / NEMB | [NEMB/](NEMB/) | Intégration NVIDIA expérimentale ; [Flight Sheet](NEMB/FLIGHT-SHEET.md), archive non confirmée |
 
 ## Structure
 
@@ -20,6 +21,10 @@ Chaque dossier à la racine contient **tous les fichiers de son coin** : code, i
 ├── NEB/
 │   ├── README.md
 │   └── download-hiveos.sh
+├── NEMB/
+│   ├── README.md
+│   ├── FLIGHT-SHEET.md
+│   └── hiveos/
 ├── ORU/
 │   ├── README.md
 │   ├── src/
@@ -35,3 +40,5 @@ Chaque dossier à la racine contient **tous les fichiers de son coin** : code, i
 **Règle :** un nouveau coin = un nouveau dossier à la racine ; aucun mélange de ses fichiers dans les autres dossiers.
 
 Ce dépôt ne redistribue aucun mineur commercial tiers. Les modules en développement ne sont pas annoncés comme prêts à miner.
+
+Le dossier NEMB/ est la référence pour les nouveaux développements Nember. L’ancien chemin nember-gpu/ est conservé temporairement pour ne pas casser les liens existants. Les releases sont identifiées par le ticker et la version.
