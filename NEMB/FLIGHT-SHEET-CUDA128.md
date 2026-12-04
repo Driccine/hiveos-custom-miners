@@ -28,12 +28,16 @@ uniquement au rig concerné. Les rigs au pilote 550.142 gardent le profil CUDA 1
 | Pool URL | `pool.nember.org:6364` |
 | Pass | Vide ou `x` ; non utilisé par cette intégration |
 
-**Installation URL** — correspond à la release `nember-v1.2.7-cuda12.8-hive.1`.
-Utiliser après publication réussie :
+**Installation URL** — [release publiée](https://github.com/Driccine/hiveos-custom-miners/releases/tag/nember-v1.2.7-cuda12.8-hive.1),
+téléchargement et empreinte vérifiés :
 
 ```text
 https://github.com/Driccine/hiveos-custom-miners/releases/download/nember-v1.2.7-cuda12.8-hive.1/nember-gpu-1.2.7_cuda12.8_hive.1.tar.gz
 ```
+
+SHA-256 : `af8ce10cbd8d34c8caeaae4ea238a697a24c452c8f2eb31320e5d03b617a3687`.
+Le [workflow de publication](https://github.com/Driccine/hiveos-custom-miners/actions/runs/47424220081)
+a réussi. Le minage sur la 5060 Ti reste à valider sur le rig.
 
 **Extra config arguments :**
 

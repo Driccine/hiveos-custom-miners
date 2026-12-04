@@ -31,7 +31,7 @@ Le pilote réellement installé doit être lu sur le rig concerné.
 ## Installation et Flight Sheets
 
 - **CUDA 12.4 publiée :** [archive HiveOS](https://github.com/Driccine/hiveos-custom-miners/releases/download/nember-v1.2.7-hive.1/nember-gpu-1.2.7_hive.1.tar.gz), [release](https://github.com/Driccine/hiveos-custom-miners/releases/tag/nember-v1.2.7-hive.1) et [Flight Sheet](FLIGHT-SHEET.md).
-- **CUDA 12.8 :** [Flight Sheet complète](FLIGHT-SHEET-CUDA128.md). Le workflow `nember-blackwell-release.yml` produit une release distincte `nember-v1.2.7-cuda12.8-hive.1` ; utiliser son URL d'installation après publication réussie.
+- **CUDA 12.8 publiée :** [archive HiveOS pour Blackwell](https://github.com/Driccine/hiveos-custom-miners/releases/download/nember-v1.2.7-cuda12.8-hive.1/nember-gpu-1.2.7_cuda12.8_hive.1.tar.gz), [release](https://github.com/Driccine/hiveos-custom-miners/releases/tag/nember-v1.2.7-cuda12.8-hive.1) et [Flight Sheet complète](FLIGHT-SHEET-CUDA128.md). Le [workflow de publication](https://github.com/Driccine/hiveos-custom-miners/actions/runs/47424220081) a réussi ; le téléchargement HTTP 200 et le SHA-256 de l'archive publiée ont été vérifiés.
 
 Les deux profils utilisent `nember-gpu`, l'algorithme `emberpow`, le wallet
 personnel de l'utilisateur et la pool officielle **SOLO** `pool.nember.org:6364`.
@@ -39,6 +39,16 @@ L'API de statistiques est limitée à `127.0.0.1:3333`, en lecture seule.
 L'intégration ne contient aucun wallet de développement et n'ajoute aucun frais.
 Les shares acceptées ne constituent pas une rémunération proportionnelle régulière
 sur une pool SOLO.
+
+## Suivre le réseau et les blocs
+
+L'[explorateur officiel](https://explorer.nember.org/) est référencé dans le
+[README du nœud Nember](https://github.com/nember-coin/nember/blob/befd656e1b925468eb09bceba29cbdf59618242a/README.md).
+Sa [documentation](https://github.com/nember-coin/nember/blob/befd656e1b925468eb09bceba29cbdf59618242a/contrib/explorer/README.md)
+décrit le suivi des blocs, transactions et adresses, ainsi que la répartition des
+1 000 derniers blocs par tag de pool ou adresse. Les fonctions par adresse
+dépendent de l'activation de l'index correspondant. L'adresse Stratum de la pool
+ne constitue pas, à elle seule, une adresse de dashboard web.
 
 ## Organisation
 
