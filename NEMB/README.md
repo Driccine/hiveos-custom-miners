@@ -14,7 +14,7 @@ les kernels ne sont pas présentés comme une nouvelle optimisation.
 | GPU ciblés | NVIDIA RTX 20xx, 30xx, 40xx — validation sur rig requise |
 | Pilote Linux ciblé | `550.142` ; base du profil CUDA : `550.54.15` |
 | Build | CUDA 12.4.1, Ubuntu 20.04, Linux x86-64 |
-| GLIBC requise | Mesurée dans `BUILD.json`, maximum autorisé 2.31 |
+| GLIBC requise | **2.29 minimum** pour le binaire publié, mesuré dans `BUILD.json` |
 | Algorithme | EmberPow |
 | Pool demandée | `pool.nember.org:6364`, SOLO |
 | Frais ajoutés par cette intégration | Aucun |
@@ -28,9 +28,11 @@ réussie ne remplace pas un essai du DAG et des shares sur les cartes réelles.
 ## Installation et Flight Sheet
 
 Voir [FLIGHT-SHEET.md](FLIGHT-SHEET.md) pour les champs à copier.
-Les archives disponibles sont dans les [Releases du dépôt](https://github.com/Driccine/hiveos-custom-miners/releases).
-La release de ce profil porte le tag `nember-v1.2.7-hive.1`.
-Utiliser l'URL de cette version après publication réussie du workflow.
+**[Télécharger l'archive HiveOS 1.2.7_hive.1](https://github.com/Driccine/hiveos-custom-miners/releases/download/nember-v1.2.7-hive.1/nember-gpu-1.2.7_hive.1.tar.gz)** —
+[release publiée](https://github.com/Driccine/hiveos-custom-miners/releases/tag/nember-v1.2.7-hive.1).
+Le [workflow de fabrication et de publication](https://github.com/Driccine/hiveos-custom-miners/actions/runs/47414929711)
+a réussi. Les 14 tests d'intégration, les vecteurs CPU EmberPow et les contrôles du
+package sont validés ; le minage réel sur GPU et les shares restent à tester.
 
 L'API de statistiques est limitée à `127.0.0.1:3333`, en lecture seule.
 L'intégration ne change ni les pilotes, ni les overclocks, ni les power limits.

@@ -24,7 +24,8 @@ Archive expérimentale : premier essai sur un rig, validation des shares requise
 | Pass | `x` ou vide ; non utilisé par cette intégration de la pool officielle |
 
 **Installation URL** — correspond à la release `nember-v1.2.7-hive.1`.
-Vérifier que cette release a été publiée avec succès avant de l'utiliser :
+[La release est publiée](https://github.com/Driccine/hiveos-custom-miners/releases/tag/nember-v1.2.7-hive.1) et le téléchargement a été vérifié.
+Le binaire demande une GLIBC **2.29 ou plus récente**. Les tests GPU et shares restent à effectuer.
 
 ```text
 https://github.com/Driccine/hiveos-custom-miners/releases/download/nember-v1.2.7-hive.1/nember-gpu-1.2.7_hive.1.tar.gz
