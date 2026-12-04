@@ -1,0 +1,51 @@
+name: Nember HiveOS release
+on:
+  push:
+    paths:
+      - '.github/workflows/nember-release.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch official version and validate digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api --paginate repos/nember-coin/nember-miner/releases > releases.json
+          python3 - <<'PY'
+          import json, re, os
+          releases=json.load(open('releases.json'))
+          candidates=[r for r in releases if re.fullmatch(r'v?1\.2\.7(?:-mainnet)?',r['tag_name'])]
+          assert len(candidates)==1, 'Expected exactly one upstream 1.2.7 release'
+          r=candidates[0]
+          assets=[a for a in r['assets'] if 'linux' in a['name'].lower() and a['name'].endswith(('.tar.gz','.tgz','.tar.xz')) and ('x64' in a['name'] or 'amd64' in a['name'] or 'x86_64' in a['name'])]
+          assert len(assets)==1, 'Ambiguous or missing Linux archive'
+          a=assets[0]
+          digest=a.get('digest') or ''
+          assert re.fullmatch(r'sha256:[a-f0-9]{64}',digest), 'Missing upstream GitHub SHA256; refusing unverified binary'
+          with open(os.environ['GITHUB_ENV'],'a') as f:
+              f.write('ASSET_URL='+a['browser_download_url']+'\nASSET_SHA='+digest[7:]+'\nUPSTREAM_TAG='+r['tag_name']+'\n')
+          PY
+          curl --fail --location --retry 3 "$ASSET_URL" -o /tmp/nember-upstream.tar
+          bash nember-gpu/build-package.sh /tmp/nember-upstream.tar "$ASSET_SHA"
+          mv nember-gpu/nember-gpu-1.2.7.tar.gz nember-gpu-1.2.7-hive.1.tar.gz
+          sha256sum nember-gpu-1.2.7-hive.1.tar.gz > SHA256SUMS.txt
+          tar -tzf nember-gpu-1.2.7-hive.1.tar.gz
+          mkdir /tmp/nember-check
+          tar -xzf nember-gpu-1.2.7-hive.1.tar.gz -C /tmp/nember-check
+          bin=$(find /tmp/nember-check -type f -name nember-miner -print -quit)
+          readelf --version-info "$bin" > ABI.txt
+          file "$bin" >> ABI.txt
+          git clone --depth 1 --branch "$UPSTREAM_TAG" --recurse-submodules --shallow-submodules https://github.com/nember-coin/nember-miner.git /tmp/nember-source
+          tar --exclude=.git -czf nember-upstream-source.tar.gz -C /tmp nember-source
+      - name: Publish experimental package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create nember-v1.2.7-hive.1 nember-gpu-1.2.7-hive.1.tar.gz SHA256SUMS.txt ABI.txt nember-upstream-source.tar.gz --prerelease --title "Nember GPU 1.2.7 HiveOS experimental" --notes "Official upstream binary, SHA256 verified. HiveOS wrapper; GPU, driver 550.142, GLIBC and pool shares not yet validated. See ABI.txt. Not a CUDA 12.4 rebuild."
