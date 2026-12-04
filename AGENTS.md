@@ -17,6 +17,8 @@ lance aucun processus ou agent permanent.
 - Conserver les anciennes releases. Incrémenter la version pour un nouveau binaire ;
   ne pas remplacer silencieusement une archive publiée.
 - Fournir une Flight Sheet complète, avec l'URL d'installation de l'asset existant.
+- Respecter le format HiveOS `<nom>-<version>.tar.gz` : la partie version ne doit
+  pas contenir de tiret, par exemple `1.2.7_hive.1`. Le tag Git peut en contenir.
 - Préserver les autres coins et les réglages des rigs lors d'une intervention.
 
 ## Spécialisation technique
@@ -54,6 +56,8 @@ lance aucun processus ou agent permanent.
 
 - Tester les risques concrets : adresse de paiement, arguments, packaging, arrêt du
   processus, statistiques et panne de l'API.
+- Les variables de configuration HiveOS peuvent être seulement sourcées dans le
+  shell : les transmettre explicitement aux helpers Python et tester ce cas.
 - Garder l'API du miner locale et en lecture seule quand elle ne sert qu'à HiveOS.
 - Remonter les hashrates total/par GPU avec leurs unités, les shares et les données
   matérielles disponibles. Ne pas inventer de valeurs en l'absence de télémétrie.
