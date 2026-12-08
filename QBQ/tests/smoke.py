@@ -70,10 +70,20 @@ exec sleep 60
         runner.terminate()
         runner.wait(timeout=3)
     binary.unlink()
-    # Use an identifiable process so the real PID/executable liveness check is exercised.
-    shutil.copy2(shutil.which("sleep"), root / "qubiqoin-miner")
-    proc = subprocess.Popen([str(root / "qubiqoin-miner"), "60"])
+    # Run the real binary against a closed loopback port. This checks its reporter
+    # and executable identity without requiring a GPU or submitting any work.
+    shutil.copy2(package / "qubiqoin-miner", binary)
+    native = root / "native.json"
+    proc = subprocess.Popen(
+        [str(binary), "--backend", "cpu", "--threads", "1", "--report-interval", "1",
+         "--address", address, "--node", "http://127.0.0.1:1", "--json"],
+        env=dict(env, QBQ_HIVE_STATS_FILE=str(native)), stdout=subprocess.DEVNULL)
     try:
+        until = time.monotonic() + 8
+        while not native.exists() and time.monotonic() < until:
+            time.sleep(0.05)
+        real = json.loads(native.read_text())
+        assert real["pid"] == proc.pid and real["state"] == "checking_node" and real["gpus"] == []
         gpus = [dict(index=2, pci_bus_id="00000000:0a:00.0", hashes=90000, interval_hashes=90000, hashrate_hs=9000),
                 dict(index=0, pci_bus_id="00000000:04:00.0", hashes=30000, interval_hashes=30000, hashrate_hs=3000)]
         sample = dict(timestamp=int(time.time()), pid=proc.pid, gpus=gpus, state="mining",
