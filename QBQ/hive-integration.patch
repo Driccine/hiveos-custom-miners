@@ -1,0 +1,60 @@
+diff --git a/integrations/hiveos/qubiqoin/h-config.sh b/integrations/hiveos/qubiqoin/h-config.sh
+index d4cf6b38..73fee3a2 100644
+--- a/integrations/hiveos/qubiqoin/h-config.sh
++++ b/integrations/hiveos/qubiqoin/h-config.sh
+@@ -40,8 +40,12 @@ qubiqoin_config() {
+ 		echo "qubiqoin: the pool URL must be https://<node> or http:// to a node on this computer or the local network (got: ${node:0:80})" >&2
+ 		return 1
+ 	fi
+-	if ! args=$(qubiqoin_extra_args "${CUSTOM_USER_CONFIG-}"); then
+-		echo "qubiqoin: extra config arguments may only be --backend, --devices, --threads, --max-cpu, --batch and --report-interval, each with a value" >&2
++	local settings=${CUSTOM_USER_CONFIG-}
++	if [[ ! " $settings " =~ [[:space:]]--backend[[:space:]] ]]; then
++		settings="--backend cuda $settings"
++	fi
++	if ! args=$(qubiqoin_extra_args "$settings"); then
++		echo "qubiqoin: GPU package requires --backend cuda; extra config arguments may only be --backend, --devices, --threads, --max-cpu, --batch and --report-interval, each with a value" >&2
+ 		return 1
+ 	fi
+ 	local conf=$CUSTOM_CONFIG_FILENAME tmp
+diff --git a/integrations/hiveos/qubiqoin/h-run.sh b/integrations/hiveos/qubiqoin/h-run.sh
+index 267ca2a8..0768cfa8 100644
+--- a/integrations/hiveos/qubiqoin/h-run.sh
++++ b/integrations/hiveos/qubiqoin/h-run.sh
+@@ -41,7 +41,7 @@ want=$(cut -d' ' -f1 qubiqoin-miner.sha256)
+ have=$(sha256sum qubiqoin-miner | cut -d' ' -f1)
+ [[ ${#want} -eq 64 && $want == "$have" ]] || fail "qubiqoin-miner does not match its checksum: refusing to run it (reinstall the package from the official release)"
+ ver=$(./qubiqoin-miner --version 2>/dev/null | awk '{print $2}')
+-[[ $ver == "$CUSTOM_VERSION" ]] || fail "qubiqoin-miner is version '$ver', the package is $CUSTOM_VERSION: reinstall the package"
++[[ $ver == "1.0.2" ]] || fail "qubiqoin-miner is version '$ver', the package is $CUSTOM_VERSION: reinstall the package"
+ 
+ # One miner at a time on this rig.
+ exec 9>"${QUBIQOIN_LOCK:-/run/qubiqoin-miner.lock}" || fail "cannot open the lock file"
+@@ -50,5 +50,13 @@ flock -n 9 || fail "another QUBIQOIN miner is already running on this rig"
+ say "starting qubiqoin-miner $ver, node $NODE, address ${ADDRESS:0:12}...${ADDRESS: -6}"
+ # The address goes to the miner through its own environment variable; the node, --json
+ # (the event lines h-stats.sh reads) and the checked extra arguments on the command line.
++case " ${ARGS[*]} " in
++    *" --backend cuda "*) ;;
++    *" --backend "*) fail "this package needs --backend cuda" ;;
++    *) ARGS+=(--backend cuda) ;;
++esac
+ export QUBIQOIN_MINER_ADDRESS=$ADDRESS
+-./qubiqoin-miner --node "$NODE" --json "${ARGS[@]}" 2>&1 | tee -a "$LOG"
++export QBQ_HIVE_STATS_FILE=${QBQ_HIVE_STATS_FILE:-/run/hive/qubiqoin/gpu.json}
++mkdir -p "$(dirname -- "$QBQ_HIVE_STATS_FILE")" || fail "cannot create stats directory"
++rm -f -- "$QBQ_HIVE_STATS_FILE" || fail "cannot clear previous stats"
++exec ./qubiqoin-miner --node "$NODE" --json "${ARGS[@]}" > >(exec tee -a "$LOG" 9>&-) 2>&1
+diff --git a/integrations/hiveos/qubiqoin/qubiqoin-check.sh b/integrations/hiveos/qubiqoin/qubiqoin-check.sh
+index 113524f8..2aa7b70c 100644
+--- a/integrations/hiveos/qubiqoin/qubiqoin-check.sh
++++ b/integrations/hiveos/qubiqoin/qubiqoin-check.sh
+@@ -44,7 +44,7 @@ qubiqoin_extra_args() {
+ 		flag=${words[i]}
+ 		value=${words[i + 1]-}
+ 		case $flag in
+-		--backend) [[ $value =~ ^(auto|cpu|cuda|opencl)$ ]] || return 1 ;;
++		--backend) [[ $value == cuda ]] || return 1 ;;
+ 		--devices) [[ $value =~ ^[0-9]{1,2}(,[0-9]{1,2}){0,31}$ ]] || return 1 ;;
+ 		--threads) [[ $value =~ ^[0-9]{1,3}$ ]] && ((10#$value >= 1)) || return 1 ;;
+ 		--max-cpu) [[ $value =~ ^[0-9]{1,3}$ ]] && ((10#$value >= 1 && 10#$value <= 100)) || return 1 ;;

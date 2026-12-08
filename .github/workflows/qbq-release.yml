@@ -30,9 +30,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          tag=qbq-v1.0.2-hive.1
+          tag=qbq-v1.0.2-hive.2
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release already exists; refusing overwrite"
             exit 0
           fi
-          gh release create "$tag" dist/* --target "${{ github.sha }}" --title "QBQ 1.0.2 HiveOS packaging fix 1" --notes "Experimental repack of upstream 1.0.2; unchanged miner binary; local synchronized node required; GPU shares pending validation." --prerelease
+          gh release create "$tag" dist/* --target "${{ github.sha }}" --title "QBQ HiveOS 1.0.2_hive.2 — hashrate par GPU" --notes "Per-GPU completed CUDA hash counters, PCI mapping, HiveOS stats and live console. Upstream v1.0.2 with a measurement patch. Experimental pending validation on a physical NVIDIA rig." --prerelease

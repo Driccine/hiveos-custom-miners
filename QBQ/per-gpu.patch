@@ -1,0 +1,99 @@
+diff --git a/apps/qubiqoin-miner/src/lib.rs b/apps/qubiqoin-miner/src/lib.rs
+index 7aca23c7..b3802105 100644
+--- a/apps/qubiqoin-miner/src/lib.rs
++++ b/apps/qubiqoin-miner/src/lib.rs
+@@ -29,6 +29,7 @@ pub mod cli;
+ pub mod control;
+ pub mod engine;
+ pub mod events;
++mod hive_gpu;
+ pub mod miner;
+ pub mod node;
+ pub mod telemetry;
+diff --git a/apps/qubiqoin-miner/src/miner.rs b/apps/qubiqoin-miner/src/miner.rs
+index a97773e7..97d6f929 100644
+--- a/apps/qubiqoin-miner/src/miner.rs
++++ b/apps/qubiqoin-miner/src/miner.rs
+@@ -65,6 +65,7 @@ const EXIT_USAGE: u8 = 2;
+ #[derive(Default)]
+ pub struct Shared {
+     hashes: AtomicU64,
++    gpu: crate::hive_gpu::GpuCounters,
+     /// Microseconds spent searching. The hashrate is hashes over this time,
+     /// never over time spent waiting or preparing.
+     mining_micros: AtomicU64,
+@@ -253,6 +254,7 @@ fn search(
+                         })?
+                     };
+                     let took = t.elapsed();
++                    shared.gpu.completed(i, qubiqoin_pow::cuda::launch_hashes(b));
+                     // The kernel hashes the whole launch, solution or not.
+                     shared.add(u64::from(b), took);
+                     if let Some(s) = found {
+@@ -330,6 +332,11 @@ impl Run<'_> {
+         }
+         if let Ok(mut u) = self.in_use.lock() {
+             *u = engine.in_use();
++            if let InUse::Cuda(devices) = &*u {
++                self.shared.gpu.configure(devices);
++            } else {
++                self.shared.gpu.configure(&[]);
++            }
+         }
+     }
+ 
+@@ -603,9 +610,10 @@ fn report(
+     device: String,
+ ) {
+     std::thread::spawn(move || {
++        let stats_file = std::env::var_os("QBQ_HIVE_STATS_FILE").map(std::path::PathBuf::from);
+         let mut last_hashes = 0u64;
+         let mut last_micros = 0u64;
+-        let mut last = Instant::now();
++        let mut last = started;
+         loop {
+             std::thread::sleep(interval);
+             let hashes = shared.hashes.load(Ordering::Relaxed);
+@@ -614,10 +622,24 @@ fn report(
+                 hashes.saturating_sub(last_hashes),
+                 micros.saturating_sub(last_micros),
+             );
+-            let wall = last.elapsed().as_secs_f64();
++            let now = Instant::now();
++            let elapsed = now.duration_since(last);
++            let wall = elapsed.as_secs_f64();
+             last_hashes = hashes;
+             last_micros = micros;
+-            last = Instant::now();
++            last = now;
++            if let Some(path) = &stats_file {
++                let mut sample = shared.totals(started);
++                sample["gpus"] = json!(shared.gpu.sample(elapsed));
++                sample["state"] = json!(out.state().map(|s| s.as_str()));
++                sample["pid"] = json!(std::process::id());
++                sample["interval_secs"] = json!(wall);
++                sample["report_interval"] = json!(interval.as_secs());
++                sample["timestamp"] = json!(unix_now());
++                if let Err(e) = crate::hive_gpu::save(path, &sample) {
++                    out.error(false, "hive_stats_write", &e.to_string(), json!({}));
++                }
++            }
+             // No search in this interval (waiting, preparing, paused), or
+             // none that counted a hash (rounds that end within the first
+             // few nonces, as on a development network): there is no
+diff --git a/crates/qubiqoin-pow/src/cuda.rs b/crates/qubiqoin-pow/src/cuda.rs
+index 6cc9a3af..7b8e30b9 100644
+--- a/crates/qubiqoin-pow/src/cuda.rs
++++ b/crates/qubiqoin-pow/src/cuda.rs
+@@ -17,6 +17,11 @@ const PTX: &str = include_str!("../kernels/kryptohash.ptx");
+ const MAX_RESULTS: u32 = 8;
+ const BLOCK: u32 = 256;
+ 
++/// kh_search hashes one nonce per launched thread, including a rounded-up block.
++pub fn launch_hashes(count: u32) -> u64 {
++    u64::from(count.div_ceil(BLOCK)) * u64::from(BLOCK)
++}
++
+ #[derive(Debug, thiserror::Error)]
+ pub enum GpuError {
+     #[error("CUDA: {0}")]
