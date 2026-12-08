@@ -1,0 +1,38 @@
+name: QBQ HiveOS release
+on:
+  push:
+    branches: [main]
+    paths: ['QBQ/**', '.github/workflows/qbq-release.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash QBQ/build.sh dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qbq-hiveos
+          path: dist/*
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: qbq-hiveos
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag=qbq-v1.0.2-hive.1
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release already exists; refusing overwrite"
+            exit 0
+          fi
+          gh release create "$tag" dist/* --target "${{ github.sha }}" --title "QBQ 1.0.2 HiveOS packaging fix 1" --notes "Experimental repack of upstream 1.0.2; unchanged miner binary; local synchronized node required; GPU shares pending validation." --prerelease
