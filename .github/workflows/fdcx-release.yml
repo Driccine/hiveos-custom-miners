@@ -8,22 +8,21 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Compile on Debian 11 and test the HiveOS package
+      - name: Compile and test against pinned Debian 11 libraries
         run: |
-          docker run --rm -v "$PWD/FDCX:/integration:ro" -v "$PWD:/output" debian:bullseye bash -eu -o pipefail -c '
-            export DEBIAN_FRONTEND=noninteractive
-            apt-get update -qq
-            apt-get install -y --no-install-recommends build-essential cmake git curl ca-certificates python3 libboost-system-dev libboost-filesystem-dev libboost-thread-dev ocl-icd-opencl-dev
-            cd /tmp
-            git clone -q --branch 0.20.1 --depth 1 --recurse-submodules https://github.com/fdcx-chain/fdcx-miner.git upstream
-            bash /integration/compile.sh upstream build
-            bash /integration/package.sh upstream build /output/dist-fdcx
-          '
+          python3 FDCX/sysroot.py "$RUNNER_TEMP/sysroot"
+          export CMAKE_TOOLCHAIN_FILE="$RUNNER_TEMP/fdcx-toolchain.cmake"
+          export BOOST_COPYRIGHT="$RUNNER_TEMP/sysroot/usr/share/doc/libboost1.74-dev/copyright"
+          git clone -q --branch 0.20.1 --depth 1 --recurse-submodules https://github.com/fdcx-chain/fdcx-miner.git "$RUNNER_TEMP/upstream"
+          bash FDCX/compile.sh "$RUNNER_TEMP/upstream" "$RUNNER_TEMP/build"
+          bash FDCX/package.sh "$RUNNER_TEMP/upstream" "$RUNNER_TEMP/build" dist-fdcx
+          root="$RUNNER_TEMP/sysroot"
+          "$root/lib/x86_64-linux-gnu/ld-2.31.so" --library-path "$root/lib/x86_64-linux-gnu:$root/usr/lib/x86_64-linux-gnu" "$RUNNER_TEMP/build/miner/fdcxminer/fdcxminer" --version
       - uses: actions/upload-artifact@v4
         with:
           name: fdcx-hiveos
