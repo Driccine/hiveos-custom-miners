@@ -1,0 +1,26 @@
+{
+  "name": "FDCX - FearDC Pool - NVIDIA OpenCL",
+  "isFavorite": false,
+  "items": [
+    {
+      "coin": "FDCX",
+      "pool_ssl": false,
+      "pool_urls": [
+        "stratum+tcp://pool.feardc.net:3330"
+      ],
+      "dpool_ssl": false,
+      "miner": "custom",
+      "miner_alt": "fdcx-gpu",
+      "miner_config": {
+        "url": "stratum+tcp://pool.feardc.net:3330",
+        "algo": "fdcxhash",
+        "pass": "x",
+        "miner": "fdcx-gpu",
+        "template": "%WAL%.%WORKER_NAME%",
+        "install_url": "https://github.com/Driccine/hiveos-custom-miners/releases/download/fdcx-v0.20.1-hive.1/fdcx-gpu-0.20.1_hive.1.tar.gz",
+        "user_config": ""
+      },
+      "pool_geo": []
+    }
+  ]
+}

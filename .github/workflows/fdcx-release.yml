@@ -1,0 +1,56 @@
+name: FDCX HiveOS release
+on:
+  push:
+    branches: [main]
+    paths: ['FDCX/**', '.github/workflows/fdcx-release.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile on Debian 11 and test the HiveOS package
+        run: |
+          docker run --rm -v "$PWD/FDCX:/integration:ro" -v "$PWD:/output" debian:bullseye bash -eu -o pipefail -c '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq
+            apt-get install -y --no-install-recommends build-essential cmake git curl ca-certificates python3 libboost-system-dev libboost-filesystem-dev libboost-thread-dev ocl-icd-opencl-dev
+            cd /tmp
+            git clone -q --branch 0.20.1 --depth 1 --recurse-submodules https://github.com/fdcx-chain/fdcx-miner.git upstream
+            bash /integration/compile.sh upstream build
+            bash /integration/package.sh upstream build /output/dist-fdcx
+          '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fdcx-hiveos
+          path: dist-fdcx/*
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: fdcx-hiveos
+          path: dist
+      - name: Publish versioned HiveOS assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd dist
+          sha256sum --check SHA256SUMS
+          tag=fdcx-v0.20.1-hive.1
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "Release already published. Use a new version for updates."
+            exit 0
+          fi
+          gh release create "$tag" ./* --target "$GITHUB_SHA" --prerelease \
+            --title "FDCX HiveOS 0.20.1_hive.1" \
+            --notes "FDCXMiner 0.20.1 for the FearDC mainnet pool. Includes public Flight Sheet and per-GPU HiveOS statistics. Experimental pending validation on a physical NVIDIA rig."
