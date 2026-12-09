@@ -17,6 +17,7 @@ jobs:
         run: |
           python3 FDCX/sysroot.py "$RUNNER_TEMP/sysroot"
           export CMAKE_TOOLCHAIN_FILE="$RUNNER_TEMP/fdcx-toolchain.cmake"
+          export FDCX_SYSROOT="$RUNNER_TEMP/sysroot"
           export BOOST_COPYRIGHT="$RUNNER_TEMP/sysroot/usr/share/doc/libboost1.74-dev/copyright"
           git clone -q --branch 0.20.1 --depth 1 --recurse-submodules https://github.com/fdcx-chain/fdcx-miner.git "$RUNNER_TEMP/upstream"
           bash FDCX/compile.sh "$RUNNER_TEMP/upstream" "$RUNNER_TEMP/build"

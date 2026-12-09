@@ -20,11 +20,22 @@ boost_notice="${BOOST_COPYRIGHT:-/usr/share/doc/libboost1.74-dev/copyright}"
 cp "$boost_notice" "$pkg/licenses/Boost"
 binary="$pkg/fdcxminer"
 highest=$(objdump -T "$binary" | awk 'match($0,/GLIBC_[0-9.]+/){print substr($0,RSTART+6,RLENGTH-6)}' | sort -Vu | tail -1)
+echo "Required GLIBC: ${highest:-unknown}. Dynamic dependencies:"
+objdump -p "$binary" | awk '/NEEDED/{print $2}'
 test -n "$highest"
 test "$(printf '%s\n' "$highest" 2.31 | sort -V | tail -1)" = 2.31
 if objdump -p "$binary" | grep -E 'NEEDED.*(libstdc\+\+|libjsoncpp|libboost)'; then exit 1; fi
-"$binary" --version 2>&1 | grep -F 'fdcxminer 0.20.1'
-"$binary" -H api 2>&1 | grep -F -- '--api-bind'
+# Headless CI runners may have no OpenCL loader installed on the host. Execute
+# with the same Debian 11 loader and libraries used by the target system.
+runner=()
+if [[ -n ${FDCX_SYSROOT:-} ]]; then
+    root="$FDCX_SYSROOT"
+    runner=("$root/lib/x86_64-linux-gnu/ld-2.31.so" --library-path "$root/lib/x86_64-linux-gnu:$root/usr/lib/x86_64-linux-gnu")
+fi
+"${runner[@]}" "$binary" --version 2>&1 | tee "$tmp/version" 
+grep -F 'fdcxminer 0.20.1' "$tmp/version"
+"${runner[@]}" "$binary" -H api > "$tmp/help" 2>&1
+grep -F -- '--api-bind' "$tmp/help" 
 (cd "$pkg" && sha256sum fdcxminer > fdcxminer.sha256)
 for hook in "$pkg"/*.sh; do bash -n "$hook"; done
 python3 "$here/tests/smoke.py" "$pkg"
