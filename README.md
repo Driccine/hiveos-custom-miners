@@ -14,7 +14,7 @@ dans [AGENTS.md](AGENTS.md) : compatibilité, versions, validation et publicatio
 | Nember / NEMB | [NEMB/](NEMB/) | [Archive CUDA 12.4](https://github.com/Driccine/hiveos-custom-miners/releases/download/nember-v1.2.7-hive.1/nember-gpu-1.2.7_hive.1.tar.gz) · [Archive CUDA 12.8 / RTX 50xx](https://github.com/Driccine/hiveos-custom-miners/releases/download/nember-v1.2.7-cuda12.8-hive.1/nember-gpu-1.2.7_cuda12.8_hive.1.tar.gz) · [Flight Sheet CUDA 12.4](NEMB/FLIGHT-SHEET.md) · [Flight Sheet Blackwell](NEMB/FLIGHT-SHEET-CUDA128.md) · Releases publiées ; GPU/shares Blackwell à valider |
 | Z0 / QPoW | [Z0/](Z0/) | NVIDIA Vulkan et CUDA · Débit par GPU · [Flight Sheet](Z0/Flight-Sheet-Z0.json) · [Release expérimentale](https://github.com/Driccine/hiveos-custom-miners/releases/tag/z0-v1.0.0-hive.3) |
 
-| Blokun / BLUN | [BLUN/](BLUN/) | Prototype CUDA Argon2id multi-GPU ; compilation et parité GPU à valider ; passerelle Nostr et package HiveOS non disponibles |
+| Blokun / BLUN | [BLUN/](BLUN/) | Prototype CUDA Argon2id multi-GPU ; compilation et parité GPU à valider ; passerelle Nostr expérimentale mono-bloc ; package HiveOS non disponible |
 
 ## Structure
 
