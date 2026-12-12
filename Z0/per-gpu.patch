@@ -1,0 +1,246 @@
+diff --git a/quantus/crates/engine-cuda/src/lib.rs b/quantus/crates/engine-cuda/src/lib.rs
+index 88469a3..e4da633 100644
+--- a/quantus/crates/engine-cuda/src/lib.rs
++++ b/quantus/crates/engine-cuda/src/lib.rs
+@@ -86,6 +86,11 @@ thread_local! {
+     static DEVICE_LOST: RefCell<Option<usize>> = const { RefCell::new(None) };
+ }
+ 
++/// HiveOS modification: actual slot chosen on this mining thread, not spawn order.
++pub fn hive_worker_index() -> Option<usize> {
++    ASSIGNED_DEVICE.with(|assignment| (*assignment.borrow()).map(|(_, index)| index))
++}
++
+ impl CudaEngine {
+     pub fn try_new(batch_size: u32, throttle_ms: u64) -> Result<Self, Box<dyn std::error::Error>> {
+         if batch_size == 0 {
+diff --git a/quantus/crates/engine-gpu/src/lib.rs b/quantus/crates/engine-gpu/src/lib.rs
+index 2a29131..061e6ec 100644
+--- a/quantus/crates/engine-gpu/src/lib.rs
++++ b/quantus/crates/engine-gpu/src/lib.rs
+@@ -102,7 +102,8 @@ pub fn list_adapters() -> Vec<AdapterDesc> {
+                 device: info.device,
+                 driver: format!("{} {}", info.driver, info.driver_info).trim().to_string(),
+                 kernel: Kernel::for_adapter(&adapters[pos]).id(),
+-                default_selected: selected.contains(&pos),
++                default_selected: selected.contains(&pos) && info.vendor == 0x10de
++                    && info.device_type == wgpu::DeviceType::DiscreteGpu && info.backend == wgpu::Backend::Vulkan,
+             }
+         })
+         .collect()
+@@ -140,6 +141,11 @@ thread_local! {
+     static DEVICE_LOST: RefCell<Option<usize>> = const { RefCell::new(None) };
+ }
+ 
++/// HiveOS modification: actual slot chosen on this mining thread, not spawn order.
++pub fn hive_worker_index() -> Option<usize> {
++    ASSIGNED_GPU_DEVICE.with(|assignment| (*assignment.borrow()).map(|(_, index)| index))
++}
++
+ impl GpuContext {
+     fn create_resources(&self) -> GpuResources {
+         let bind_group_layout = self.pipeline.get_bind_group_layout(0);
+@@ -419,6 +425,11 @@ impl GpuEngine {
+ 
+         // z0: an explicit device list bypasses the backend ranking and the integrated filter.
+         let allow_integrated = allow_integrated || only.is_some();
++        // HiveOS modification: restrict even explicit selections to NVIDIA hardware.
++        let eligible = |i: usize| {
++            infos[i].vendor == 0x10de && infos[i].backend == wgpu::Backend::Vulkan
++                && infos[i].device_type == wgpu::DeviceType::DiscreteGpu
++        };
+         let selected = match only {
+             Some(list) => {
+                 let order = stable_order(&infos);
+@@ -431,13 +442,16 @@ impl GpuEngine {
+                         )
+                         .into());
+                     };
++                    if !eligible(pos) {
++                        return Err(format!("GPU {i} is not a discrete NVIDIA Vulkan device").into());
++                    }
+                     if !picked.contains(&pos) {
+                         picked.push(pos);
+                     }
+                 }
+                 picked
+             }
+-            None => select_adapters(&infos),
++            None => stable_order(&infos).into_iter().filter(|&i| eligible(i)).collect(),
+         };
+         if selected.is_empty() {
+             log::error!(
+@@ -472,6 +486,7 @@ impl GpuEngine {
+                 info.backend
+             );
+             log::debug!(target: "gpu_engine", "Adapter {i} raw info: {info:?}");
++            let listing = stable_order(&infos).iter().position(|&p| p == idx).unwrap();
+ 
+             let kernel = Kernel::for_adapter(&adapter);
+ 
+@@ -560,7 +575,7 @@ impl GpuEngine {
+                     queue,
+                     pipeline,
+                     optimal_workgroups,
+-                    name: format!("{} ({:?})", info.name, info.backend),
++                    name: format!("#{} {} ({:?})", listing, info.name, info.backend),
+                     input_usage: if kernel == Kernel::Apple {
+                         wgpu::BufferUsages::UNIFORM
+                     } else {
+diff --git a/src/miner.rs b/src/miner.rs
+index 78a1ffd..7939607 100644
+--- a/src/miner.rs
++++ b/src/miner.rs
+@@ -60,8 +60,14 @@ impl ActiveJob {
+     }
+ }
+ 
++// HiveOS modification: per-device counters, based on the same unique progress
++// as the upstream aggregate. No change to nonce search or pool submissions.
++#[path = "miner/hive.rs"]
++mod hive;
++
+ #[derive(Default)]
+ pub struct MinerStats {
++    pub gpu_hashes: Vec<AtomicU64>,
+     pub hashes: AtomicU64,
+     pub shares_sent: AtomicU64,
+     pub shares_accepted: AtomicU64,
+@@ -157,7 +163,7 @@ fn worker(engine: Arc<dyn MinerEngine>, shared: Arc<Shared>, shares: mpsc::Unbou
+             let t0 = std::time::Instant::now();
+             match engine.search_range(&ctx, EngineRange { start, end: slice_end }, &cancel) {
+                 EngineStatus::Exhausted { hash_count } if slice_end < end => {
+-                    stats.hashes.fetch_add(hash_count, Ordering::Relaxed);
++                    stats.add_progress(hash_count);
+                     start = slice_end + U512::one();
+                     let secs = t0.elapsed().as_secs_f64();
+                     if secs < 0.5 && slice < 1 << 40 {
+@@ -169,7 +175,7 @@ fn worker(engine: Arc<dyn MinerEngine>, shared: Arc<Shared>, shares: mpsc::Unbou
+                 EngineStatus::Found { candidate, hash_count, .. } => {
+                     // The search resumes right after the hit, so only the nonces up to it are
+                     // new work (GPU engines count the whole launch).
+-                    stats.hashes.fetch_add(bench::found_progress(start, candidate.nonce, hash_count), Ordering::Relaxed);
++                    stats.add_progress(bench::found_progress(start, candidate.nonce, hash_count));
+                     // Engines may only vary the low half; never send a nonce off the prefix.
+                     if candidate.work[..32] == job.prefix {
+                         let _ = shares.send(Share { job: job.clone(), nonce: candidate.work });
+@@ -180,7 +186,7 @@ fn worker(engine: Arc<dyn MinerEngine>, shared: Arc<Shared>, shares: mpsc::Unbou
+                     start = candidate.nonce + U512::one();
+                 }
+                 EngineStatus::Exhausted { hash_count } | EngineStatus::Cancelled { hash_count } => {
+-                    stats.hashes.fetch_add(hash_count, Ordering::Relaxed);
++                    stats.add_progress(hash_count);
+                     break;
+                 }
+                 EngineStatus::DeviceLost { .. } => {
+diff --git a/src/miner/cli.rs b/src/miner/cli.rs
+index d92ae50..02406a1 100644
+--- a/src/miner/cli.rs
++++ b/src/miner/cli.rs
+@@ -403,16 +403,24 @@ fn mine(args: MineArgs) -> anyhow::Result<()> {
+ 
+     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+     rt.block_on(async move {
+-        let stats = Arc::new(MinerStats::default());
++        // HiveOS modification: one rate per initialized GPU, in engine order.
++        let gpu_count = built.iter().map(|b| b.devices.len()).sum::<usize>();
++        let stats = Arc::new(MinerStats::with_gpus(gpu_count));
+         {
+             let stats = stats.clone();
+             tokio::spawn(async move {
+                 let (mut last, mut t) = (0u64, Instant::now());
++                let mut previous = vec![0u64; gpu_count];
+                 let (t0, mut first) = (Instant::now(), None);
+                 loop {
+                     tokio::time::sleep(Duration::from_secs(10)).await;
+                     let h = stats.hashes.load(Ordering::Relaxed);
+-                    let rate = (h - last) as f64 / t.elapsed().as_secs_f64();
++                    let elapsed = t.elapsed().as_secs_f64().max(1e-9);
++                    let rate = (h - last) as f64 / elapsed;
++                    if gpu_count != 0 {
++                        let sample = stats.hive_sample(&mut previous, elapsed, t0.elapsed().as_secs());
++                        log::info!("Z0_HIVE {sample}");
++                    }
+                     (last, t) = (h, Instant::now());
+                     // Average since the first interval with work (skips the connect time).
+                     let (h0, since) = *first.get_or_insert((h, Instant::now()));
+diff --git a/src/miner/hive.rs b/src/miner/hive.rs
+new file mode 100644
+index 0000000..1a7fb68
+--- /dev/null
++++ b/src/miner/hive.rs
+@@ -0,0 +1,74 @@
++// HiveOS integration for z0-miner 1.0.0. Each mining thread uses one GPU
++// engine or CPU. A GPU slot is assigned on first search, not on thread spawn.
++use super::{AtomicU64, MinerStats, Ordering};
++use std::time::{SystemTime, UNIX_EPOCH};
++
++fn worker_slot() -> Option<usize> {
++    #[cfg(feature = "wgpu")]
++    if let Some(slot) = engine_gpu::hive_worker_index() {
++        return Some(slot);
++    }
++    #[cfg(feature = "cuda")]
++    if let Some(slot) = engine_cuda::hive_worker_index() {
++        return Some(slot);
++    }
++    None
++}
++
++impl MinerStats {
++    pub(super) fn with_gpus(count: usize) -> Self {
++        Self {
++            gpu_hashes: (0..count).map(|_| AtomicU64::new(0)).collect(),
++            ..Self::default()
++        }
++    }
++
++    pub(super) fn add_progress(&self, n: u64) {
++        self.record_on(worker_slot(), n);
++    }
++
++    fn record_on(&self, slot: Option<usize>, n: u64) {
++        self.hashes.fetch_add(n, Ordering::Relaxed);
++        if let Some(counter) = slot.and_then(|i| self.gpu_hashes.get(i)) {
++            counter.fetch_add(n, Ordering::Relaxed);
++        }
++    }
++
++    pub(super) fn hive_sample(&self, previous: &mut [u64], secs: f64, up: u64) -> serde_json::Value {
++        let hs: Vec<u64> = self.gpu_hashes.iter().zip(previous).map(|(counter, last)| {
++            let current = counter.load(Ordering::Relaxed);
++            let delta = current.wrapping_sub(*last);
++            *last = current;
++            (delta as f64 / secs).round() as u64
++        }).collect();
++        serde_json::json!({
++            "ts": SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs(),
++            "up": up, "hs": hs,
++            "ok": self.shares_accepted.load(Ordering::Relaxed),
++            "bad": self.shares_rejected.load(Ordering::Relaxed)
++        })
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test]
++    fn hive_rates_use_engine_slot_and_deltas() {
++        let stats = MinerStats::with_gpus(3);
++        let mut last = [0; 3];
++        stats.record_on(Some(2), 80);
++        stats.record_on(Some(0), 30);
++        stats.record_on(Some(2), 10);
++        stats.record_on(None, 12);
++        stats.shares_accepted.store(3, Ordering::Relaxed);
++        stats.shares_rejected.store(1, Ordering::Relaxed);
++        let sample = stats.hive_sample(&mut last, 2.0, 2);
++        assert_eq!(sample["hs"], serde_json::json!([15, 0, 45]));
++        assert_eq!(sample["ok"], 3);
++        assert_eq!(sample["bad"], 1);
++        assert_eq!(stats.hashes.load(Ordering::Relaxed), 132);
++        stats.record_on(Some(1), 50);
++        assert_eq!(stats.hive_sample(&mut last, 5.0, 7)["hs"], serde_json::json!([0, 10, 0]));
++    }
++}

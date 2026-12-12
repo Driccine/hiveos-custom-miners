@@ -1,0 +1,30 @@
+name: Z0 HiveOS
+on:
+  push:
+    branches: [main]
+    paths: ['Z0/**', '.github/workflows/z0-release.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: z0-hiveos-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Restore tested binary and corresponding sources
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: compiled
+        with:
+          path: build-z0
+          key: z0-linux-x86_64-${{ hashFiles('Z0/build.sh', 'Z0/per-gpu.patch', 'Z0/build-requirements.txt') }}
+      - name: Compile and run upstream and counter tests
+        if: steps.compiled.outputs.cache-hit != 'true'
+        run: bash Z0/build.sh build-z0
+      - name: Verify the build
+        run: cd build-z0 && sha256sum -c build.sha256
