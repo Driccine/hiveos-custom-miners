@@ -49,9 +49,14 @@ def main():
     if not 1<=a.batch<=256: p.error("batch 1..256")
     if a.self_test:
         headers=[bytes(range(81)),bytes(81),bytes([255])*81]
+        expected=[bytes.fromhex(x) for x in [
+            "54d6a278fe1f7977bb7d3e7795a5b6d6e1cd7ad40436b1af073a6fd0d581c251",
+            "73f3737d77d3b6e61f3ce16dbdcfdff5075f2c5b6634cad19e67dfca29df6182",
+            "bfecfa6c26dfbe06c396be40c7f3e060e83d56f2a240687c0277135991b69ada"]]
+        if [ref(x) for x in headers]!=expected: raise RuntimeError("CPU reference differs from fixed vectors")
         for d in devices:
             hashes,_=gpu(lib,d,headers)
-            assert hashes==[ref(x) for x in headers], "GPU differs from libargon2 on GPU %d"%d
+            if hashes!=expected: raise RuntimeError("GPU differs from fixed vectors on GPU %d"%d)
         print(json.dumps({"self_test":"ok","devices":devices}));return
     if not a.header or not a.target:p.error("header and target required")
     base=bytes.fromhex(a.header);target=bytes.fromhex(a.target)
