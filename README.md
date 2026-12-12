@@ -12,7 +12,7 @@ dans [AGENTS.md](AGENTS.md) : compatibilité, versions, validation et publicatio
 | Daler / DLR | [DLR/](DLR/) | Custom Miner NVIDIA pour Crypto Connection, test des shares sur rig à confirmer · [Archive HiveOS](https://raw.githubusercontent.com/Driccine/hiveos-custom-miners/680bdcc7a50db6c8e3bb80152ec8790b5fb6f3ce/DLR/dlr-cc-1.0.0.tar.gz) |
 | Neural Engine Byte / NEB | [NEB/](NEB/) | Aria Energy NVIDIA et package officiel pour HiveOS · téléchargement avec vérification SHA-256 |
 | Nember / NEMB | [NEMB/](NEMB/) | [Archive CUDA 12.4](https://github.com/Driccine/hiveos-custom-miners/releases/download/nember-v1.2.7-hive.1/nember-gpu-1.2.7_hive.1.tar.gz) · [Archive CUDA 12.8 / RTX 50xx](https://github.com/Driccine/hiveos-custom-miners/releases/download/nember-v1.2.7-cuda12.8-hive.1/nember-gpu-1.2.7_cuda12.8_hive.1.tar.gz) · [Flight Sheet CUDA 12.4](NEMB/FLIGHT-SHEET.md) · [Flight Sheet Blackwell](NEMB/FLIGHT-SHEET-CUDA128.md) · Releases publiées ; GPU/shares Blackwell à valider |
-| Z0 / QPoW | [Z0/](Z0/) | NVIDIA Vulkan et CUDA · Débit par GPU · [Flight Sheet](Z0/Flight-Sheet-Z0.json) · [Release expérimentale](https://github.com/Driccine/hiveos-custom-miners/releases/tag/z0-v1.0.0-hive.2) |
+| Z0 / QPoW | [Z0/](Z0/) | NVIDIA Vulkan et CUDA · Débit par GPU · [Flight Sheet](Z0/Flight-Sheet-Z0.json) · [Release expérimentale](https://github.com/Driccine/hiveos-custom-miners/releases/tag/z0-v1.0.0-hive.3) |
 
 ## Structure
 

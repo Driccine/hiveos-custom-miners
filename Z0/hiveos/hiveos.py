@@ -8,10 +8,9 @@ import socket
 import sys
 import tempfile
 import time
-from urllib.error import HTTPError, URLError
-from urllib.request import urlopen
+import subprocess
 
-VERSION = "1.0.0_hive.2"
+VERSION = "1.0.0_hive.3"
 POOL = "https://pool.z0.network"
 DIR = Path(__file__).resolve().parent
 BECH = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
@@ -35,19 +34,31 @@ def valid_address(address):
 
 
 def arguments(template, pool, extra, rig):
-    if pool.strip().rstrip("/") not in ("", POOL):
-        raise ValueError("Pool URL must be https://pool.z0.network (automatic QUIC discovery)")
     wallet, dot, suffix = template.strip().partition(".")
-    if dot:
+    if not wallet or wallet == "%WAL%":
+        raise ValueError("Wallet missing. Set the registered z0w ID in HiveOS and use %WAL%")
+    if wallet.lower().startswith("z01") and len(wallet) in (62, 69):
+        raise ValueError("Short Z0 address. Register the full receive address on https://pool.z0.network/start and use the 15-character z0w ID in HiveOS")
+    if dot and suffix not in ("", "%WORKER_NAME%"):
+        if not re.fullmatch(r"[a-zA-Z0-9_ -]+", suffix):
+            raise ValueError("Invalid rig suffix. Set the wallet template to %WAL% alone")
         rig = suffix
-    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,32}", rig):
-        raise ValueError("Rig name must contain 1-32 letters, digits, _ or -")
+    if not rig or rig == "%WORKER_NAME%":
+        rig = socket.gethostname()
+    rig = re.sub(r"[^a-zA-Z0-9_-]+", "_", rig.strip())[:32]
+    if not rig:
+        raise ValueError("Empty rig name")
     if re.fullmatch(r"z0w[a-z0-9]{12}", wallet):
         payout = ["--account", wallet + "." + rig]
     elif valid_address(wallet):
         payout = ["--address", wallet, "--rig", rig]
     else:
         raise ValueError("Expected registered z0w... worker ID (15 chars) or full mainnet z01 address")
+    # Accept only known Z0 aliases, even if HiveOS added a Stratum prefix.
+    # Always discover the QUIC lane over the canonical HTTPS URL.
+    site = pool.strip().lower().rstrip("/")
+    if site and not re.fullmatch(r"(?:(?:https?|stratum\+(?:tcp|ssl))://)?(?:pool|mine)\.z0\.network(?::(?:443|7777|9933))?", site):
+        raise ValueError("Use only https://pool.z0.network in Pool URL")
     tokens = shlex.split(extra)
     if len(tokens) % 2:
         raise ValueError("Use option/value pairs, e.g. --engine wgpu --devices 0,1")
@@ -70,7 +81,7 @@ def arguments(template, pool, extra, rig):
         else:
             raise ValueError("Unsupported option. Use --engine, --devices, --gpu-batch or --gpu-throttle-ms")
         opts[key] = value
-    opts.setdefault("--engine", "wgpu")
+    opts.setdefault("--engine", "cuda")
     return payout + ["--pool-site", POOL] + [arg for pair in opts.items() for arg in pair]
 
 
@@ -81,38 +92,107 @@ def configure(path):
         path.unlink()
     config = [os.getenv("CUSTOM_TEMPLATE", ""), os.getenv("CUSTOM_URL", ""),
               os.getenv("CUSTOM_USER_CONFIG", ""), os.getenv("RIG_NAME") or socket.gethostname()]
-    arguments(*config)
+    args = arguments(*config)
     with tempfile.NamedTemporaryFile("w", dir=str(path.parent), delete=False) as tmp:
         json.dump(config, tmp)
     os.replace(tmp.name, str(path))
+    print("Z0: args.json OK, engine " + args[args.index("--engine")+1] + ", official QPoW pool")
+
+
+def request_json(endpoint):
+    label = "worker" if endpoint.startswith("/api/miner/") else "config"
+    # The official pool exposes JSON over HTTPS. Keep the system CA checks.
+    try:
+        result = subprocess.run(
+            ["curl", "-q", "--silent", "--proto", "=https",
+             "--connect-timeout", "6", "--max-time", "18",
+             "--user-agent", "z0-miner/1.0.0 (HiveOS " + VERSION + ")",
+             "--header", "Accept: application/json", "--write-out", "\n%{http_code}",
+             POOL + endpoint], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=21)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ValueError("HTTPS " + label + ": curl unavailable or timeout") from exc
+    if result.returncode:
+        raise ValueError("HTTPS %s: curl error %d, check DNS, clock and CA certificates" %
+                         (label, result.returncode))
+    body, _, code = result.stdout.rpartition(b"\n")
+    if code == b"404" and label == "worker":
+        raise ValueError("Unknown worker ID. Register on https://pool.z0.network/start")
+    if code != b"200":
+        status = code.decode("ascii") if code.isdigit() else "unknown"
+        raise ValueError("HTTPS %s: HTTP %s from pool.z0.network" % (label, status))
+    try:
+        data = json.loads(body)
+    except ValueError as exc:
+        raise ValueError("HTTPS %s: invalid JSON from pool" % label) from exc
+    if not isinstance(data, dict):
+        raise ValueError("Invalid API response for " + label)
+    return data
+
+
+def lane_info():
+    cfg = request_json("/api/config")
+    lanes = cfg.get("lanes")
+    if not isinstance(lanes, list) or not isinstance(cfg.get("pool"), dict) or cfg["pool"].get("network") != "z0-main":
+        raise ValueError("Mainnet configuration unavailable")
+    lane = next((x for x in lanes if isinstance(x, dict) and x.get("algo") == "qpow"), {})
+    host, port, cert, token = (lane.get(k) for k in ("host", "port", "cert_sha256", "token"))
+    if (host not in ("mine.z0.network", "pool.z0.network") or type(port) is not int or
+            not 1 <= port <= 65535 or not isinstance(cert, str) or not re.fullmatch("[0-9a-fA-F]{64}", cert)
+            or not isinstance(token, str) or not re.fullmatch(r"[!-~]{1,512}", token)):
+        raise ValueError("Mainnet QPoW connection details invalid or missing")
+    address = "%s:%d" % (host, port)
+    print("Z0: HTTPS config OK, QPoW endpoint %s (QUIC/UDP)" % address, flush=True)
+    return address, cert, token
 
 
 def verify_worker(worker):
-    # The mining port can accept work for an unregistered ID without paying.
-    try:
-        with urlopen(POOL + "/api/miner/" + worker, timeout=15) as response:
-            data = json.load(response)
-    except HTTPError as exc:
-        if exc.code == 404:
-            raise ValueError("Unknown worker ID. Register on https://pool.z0.network/start") from exc
-        raise ValueError("Pool worker lookup failed (HTTP %d), retry later" % exc.code) from exc
-    except (OSError, URLError, ValueError) as exc:
-        raise ValueError("Cannot verify worker ID over HTTPS, check pool, clock and DNS") from exc
-    if not isinstance(data, dict) or data.get("worker_id") != worker:
+    if not re.fullmatch(r"z0w[a-z0-9]{12}", worker):
+        raise ValueError("Worker ID format invalid")
+    data = request_json("/api/miner/" + worker)
+    if data.get("worker_id") != worker:
         raise ValueError("Pool did not confirm worker ID")
     print("Z0: registered worker confirmed, check payout on https://pool.z0.network/miner", flush=True)
 
 
-def run(path):
+def config_args(path):
+    if not path.is_file():
+        raise ValueError("args.json missing, check the Z0 configuration log")
     config = json.loads(path.read_text())
     if not isinstance(config, list) or len(config) != 4 or not all(isinstance(s, str) for s in config):
         raise ValueError("Regenerate config from the flight sheet")
     args = arguments(*config)
-    if args[0] == "--account":
-        verify_worker(args[1].split(".")[0])
-    binary = str(DIR / "z0-miner")
+    print("Z0: engine " + args[args.index("--engine")+1] + ", GPU only", flush=True)
+    return args
+
+
+def check(path):
+    # Diagnose configuration and the public API separately, even if one fails.
+    error = False
+    try:
+        args = config_args(path)
+        if args[0] == "--account":
+            verify_worker(args[1].split(".")[0])
+    except (OSError, ValueError) as exc:
+        print("Z0:", exc, flush=True)
+        error = True
+    lane_info()
+    print("Z0: diagnostic only. No QUIC connection or share submitted.")
+    if error:
+        sys.exit(1)
+
+
+def run(path):
+    args = config_args(path)
     os.environ.pop("Z0_ADDRESS", None)
     os.environ.pop("Z0_POOL_TOKEN", None)
+    if args[0] == "--account":
+        verify_worker(args[1].split(".")[0])
+        hostport, cert, token = lane_info()
+        # The official CLI reads the token via env. No duplicate config request,
+        # no token in process arguments, files or diagnostic output.
+        args.extend(["--pool", hostport, "--pool-cert-sha256", cert])
+        os.environ["Z0_POOL_TOKEN"] = token
+    binary = str(DIR / "z0-miner")
     os.execv(binary, [binary] + args)
 
 
@@ -147,6 +227,10 @@ if __name__ == "__main__":
             print(stats(Path(filename)))
         elif action == "config":
             configure(Path(filename))
+        elif action == "check":
+            check(Path(filename))
+        elif action == "pool":
+            lane_info()
         elif action == "run":
             run(Path(filename))
         else:

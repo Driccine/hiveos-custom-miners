@@ -1,5 +1,5 @@
 {
-  "name": "Z0 - QPoW - NVIDIA Vulkan",
+  "name": "Z0 - QPoW - NVIDIA CUDA",
   "isFavorite": false,
   "items": [
     {
@@ -16,9 +16,9 @@
         "algo": "qpow",
         "pass": "x",
         "miner": "z0-miner",
-        "template": "%WAL%.%WORKER_NAME%",
-        "install_url": "https://github.com/Driccine/hiveos-custom-miners/releases/download/z0-v1.0.0-hive.2/z0-miner-1.0.0_hive.2.tar.gz",
-        "user_config": "--engine wgpu"
+        "template": "%WAL%",
+        "install_url": "https://github.com/Driccine/hiveos-custom-miners/releases/download/z0-v1.0.0-hive.3/z0-miner-1.0.0_hive.3.tar.gz",
+        "user_config": "--engine cuda"
       },
       "pool_geo": []
     }

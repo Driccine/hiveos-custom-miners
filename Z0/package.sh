@@ -23,6 +23,11 @@ tar -xzf "$out/$asset" -C "$tmp/check"
 check="$tmp/check/${asset%-*}"
 (cd "$check" && sha256sum -c z0-miner.sha256 && ./z0-miner --version)
 test -x "$check/h-run.sh"
+# Verify the CUDA/QUIC option names against the actual CLI, without starting a session.
+"$check/z0-miner" --help > "$tmp/help"
+for option in --account --pool-site --pool --pool-cert-sha256 --engine; do
+    grep -Fq -- "$option " "$tmp/help"
+done
 python3 -B "$here/tests/smoke.py" "$check"
 cp "$build/z0-source.tar.gz" "$out/z0-miner-$CUSTOM_VERSION-source.tar.gz"
 cp "$build/BUILD.txt" "$here/Flight-Sheet-Z0.json" "$out/"

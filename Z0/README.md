@@ -1,10 +1,10 @@
 # Z0 · QPoW pour HiveOS NVIDIA
 
-Version expérimentale **1.0.0_hive.2** pour Linux x86-64. [Télécharger la Flight Sheet](https://github.com/Driccine/hiveos-custom-miners/releases/download/z0-v1.0.0-hive.2/Flight-Sheet-Z0.json) · [Archive et empreintes](https://github.com/Driccine/hiveos-custom-miners/releases/tag/z0-v1.0.0-hive.2)
+Version expérimentale **1.0.0_hive.3** pour Linux x86-64. [Télécharger la Flight Sheet](https://github.com/Driccine/hiveos-custom-miners/releases/download/z0-v1.0.0-hive.3/Flight-Sheet-Z0.json) · [Archive et empreintes](https://github.com/Driccine/hiveos-custom-miners/releases/tag/z0-v1.0.0-hive.3)
 
 ## Installation sur un rig
 
-1. Sur [Start mining](https://pool.z0.network/start), colle l’adresse publique de réception Z0 mainnet de ton wallet. Clique sur **Get worker ID** une seule fois. Si tu as déjà un identifiant enregistré, réutilise-le. Ne communique jamais ta phrase de récupération.
+1. Sur [Start mining](https://pool.z0.network/start), colle l’adresse publique complète de réception Z0 mainnet de ton wallet. Dans **Recevoir**, ouvre **Avancé** si le wallet présente une adresse courte. Utilise l’adresse complète, pas la clé au format hexadécimal. Clique sur **Get worker ID** une seule fois. Si tu as déjà un identifiant enregistré, réutilise-le. Ne communique jamais ta phrase de récupération.
 2. Sur [My miner](https://pool.z0.network/miner), vérifie que cet identifiant correspond à ton adresse de paiement. Le contrôle automatique vérifie seulement que l’identifiant existe.
 3. Dans HiveOS, crée un wallet de coin personnalisé **Z0**. Mets comme adresse le **Worker ID** de 15 caractères commençant par `z0w`, sans point ni nom de rig. Utilise le même identifiant sur les rigs destinés à cette adresse.
 4. Importe le fichier JSON, sélectionne ce wallet dans la Flight Sheet et applique-la d’abord à un seul rig. Attends que le compteur **ok** augmente puis vérifie que le bon rig et ses shares apparaissent sur la pool.
@@ -17,35 +17,35 @@ Version expérimentale **1.0.0_hive.2** pour Linux x86-64. [Télécharger la Fli
 | Pool | Configure in miner |
 | Miner | Custom |
 | Miner name | `z0-miner` |
-| Installation URL | `https://github.com/Driccine/hiveos-custom-miners/releases/download/z0-v1.0.0-hive.2/z0-miner-1.0.0_hive.2.tar.gz` |
+| Installation URL | `https://github.com/Driccine/hiveos-custom-miners/releases/download/z0-v1.0.0-hive.3/z0-miner-1.0.0_hive.3.tar.gz` |
 | Hash algorithm | `qpow` |
-| Wallet and worker template | `%WAL%.%WORKER_NAME%` |
+| Wallet and worker template | `%WAL%` |
 | Pool URL | `https://pool.z0.network` |
 | Pass | `x` |
-| Extra config arguments | `--engine wgpu` |
+| Extra config arguments | `--engine cuda` |
 
 Le nom du rig accepte 1 à 32 lettres ASCII, chiffres, tirets ou traits de soulignement. Avec le modèle simple `%WAL%`, le script prend WORKER_NAME, RIG_NAME ou le nom Linux. L’identifiant enregistré donne l’argument `--account <worker-id>.<rig>`. La pool peut accepter des shares d’un identifiant inconnu sans les créditer. Le démarrage s’arrête si l’API ne confirme pas le Worker ID.
 
-L’adresse complète mainnet `z01…` de 2 873 caractères reste acceptée sous réserve du contrôle Bech32m, si HiveOS la transmet en entier. Dans ce cas, le mineur demande une inscription à chaque démarrage. Privilégie le Worker ID pour conserver le même suivi. Le format court du wallet est différent du Worker ID.
+L’adresse complète mainnet `z01…` de 2 873 caractères reste acceptée sous réserve du contrôle Bech32m, si HiveOS la transmet en entier. Dans ce cas, le mineur demande une inscription à chaque démarrage. Privilégie le Worker ID pour conserver le même suivi. L’adresse courte de 62 ou 69 caractères ne remplace ni l’adresse complète ni le Worker ID.
 
 ## Réseau et GPU
 
 - Le mineur demande au site officiel le serveur, le port, l’empreinte du certificat et le jeton QPoW. HTTPS sortant sur 443 puis QUIC/UDP vers le serveur annoncé. Le 12 décembre 2026 la pool indiquait `mine.z0.network:7777`. Laisse le champ Pool URL en HTTPS.
-- Profil prévu pour le pilote 550.142 avec Vulkan NVIDIA fonctionnel. Python 3.8+, certificats HTTPS et GLIBC cible 2.31. Le numéro de pilote seul ne garantit pas la présence du chargeur Vulkan ni du pilote Vulkan NVIDIA.
-- Les cartes NVIDIA dédiées sont sélectionnées par défaut. Pour en limiter le nombre, utilise par exemple `--engine wgpu --devices 0,1` après lecture de la liste des périphériques. Les index wgpu peuvent différer de nvidia-smi.
-- Profil facultatif `--engine cuda` pour pilote 580 ou plus récent avec la bibliothèque NVRTC selon les [prérequis amont](https://github.com/z0-Network/z0-Miner/tree/v1.0.0). Le lanceur HiveOS ne bascule jamais sur le CPU. Il ne modifie ni pilotes, ni fréquences, ni puissance.
+- Profil CUDA pour les rigs où la commande `z0-miner devices` liste les cartes sous CUDA. Il faut Python 3.8+, curl, les certificats HTTPS et une GLIBC compatible avec la cible 2.31. Cette version utilise curl pour les contrôles de la pool et conserve la validation TLS. Le mode Worker ID transmet directement la destination et l’empreinte au mineur. Le jeton reste en mémoire.
+- Les cartes NVIDIA dédiées sont sélectionnées par défaut. Pour en limiter le nombre, utilise par exemple `--engine cuda --devices 0,1` après lecture de la liste des périphériques. Les index wgpu peuvent différer de nvidia-smi.
+- CUDA demande un pilote 580 ou plus récent avec la bibliothèque NVRTC selon les [prérequis amont](https://github.com/z0-Network/z0-Miner/tree/v1.0.0). Sur un autre rig sans CUDA compatible, utilise `--engine wgpu` uniquement si la liste des périphériques indique des cartes NVIDIA Vulkan. Le lanceur HiveOS ne bascule jamais sur le CPU. Il ne modifie ni pilotes, ni fréquences, ni puissance.
 - Les débits mesurés sont transmis toutes les 10 s dans l’ordre des cartes initialisées par le moteur. Le total est la somme des compteurs. Aucun rattachement PCI n’est déduit. Les shares acceptées et refusées sont comptées pour le rig. Une mesure vieille de plus de 45 s est écartée.
 
 ## Diagnostic
 
-Après installation, la première commande liste les cartes et contrôle la découverte HTTPS sans démarrer le minage. La seconde affiche les mesures récentes. Évite de partager des journaux contenant ton adresse ou ton identifiant.
+Après installation, la première commande contrôle la configuration, le Worker ID et la découverte HTTPS sans démarrer le minage. Elle interroge les moteurs GPU si le mineur est arrêté. La seconde affiche les événements récents en masquant les identifiants. Évite de partager des journaux contenant ton adresse ou ton identifiant.
 
 ```bash
 bash /hive/miners/custom/z0-miner/h-check.sh
-grep -E 'Z0_HIVE|shares sent|error|rejected|connection ended' /var/log/miner/custom/z0-miner.log | tail -n 25
+tail -n 25 /var/log/miner/custom/z0-miner.log 2>&1 | sed -E 's/z0(1|w)[a-zA-Z0-9]+/[masqué]/g'
 ```
 
-Si le débit reste à zéro, vérifie que le moteur voit des cartes NVIDIA et que le trafic UDP sortant vers la destination publiée est autorisé. Si `ok` reste à zéro, contrôle la connexion et les éventuels rejets. Le débit local seul ne confirme aucun crédit.
+Si `args.json` manque, lis le journal avant de relancer. La version hive.3 y enregistre les erreurs de configuration. Un refus HTTP sur le contrôle du worker et un refus sur la découverte de la pool sont indiqués séparément. Si le débit reste à zéro, vérifie que le moteur voit des cartes NVIDIA et que le trafic UDP sortant vers la destination publiée est autorisé. Si `ok` reste à zéro, contrôle la connexion et les éventuels rejets. Le débit local seul ne confirme aucun crédit.
 
 ## Construction et validation
 

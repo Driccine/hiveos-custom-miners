@@ -56,18 +56,18 @@ jobs:
           set -euo pipefail
           cd dist
           sha256sum -c SHA256SUMS
-          tag=z0-v1.0.0-hive.2
-          asset=z0-miner-1.0.0_hive.2.tar.gz
+          tag=z0-v1.0.0-hive.3
+          asset=z0-miner-1.0.0_hive.3.tar.gz
           url="https://github.com/$GH_REPO/releases/download/$tag/$asset"
           jq -e --arg url "$url" '.items[0].miner_config.install_url == $url' Flight-Sheet-Z0.json
           if gh release view "$tag" > /dev/null 2>&1; then
             echo "Tag already published. No changes made."
             exit 0
           fi
-          gh release create "$tag" "$asset" z0-miner-1.0.0_hive.2-source.tar.gz BUILD.txt Flight-Sheet-Z0.json SHA256SUMS \
+          gh release create "$tag" "$asset" z0-miner-1.0.0_hive.3-source.tar.gz BUILD.txt Flight-Sheet-Z0.json SHA256SUMS \
             --target "$GITHUB_SHA" --prerelease \
-            --title "Z0 QPoW · HiveOS 1.0.0_hive.2 · NVIDIA" \
-            --notes "Recompiled z0-Miner v1.0.0 with per-device work counters. NVIDIA Vulkan by default, optional CUDA. Import Flight-Sheet-Z0.json and select your own registered z0w worker ID. Official pool only. Experimental until tested on a physical GPU with credited shares. See Z0/README.md at this tag."
+            --title "Z0 QPoW · HiveOS 1.0.0_hive.3 · NVIDIA" \
+            --notes "Recompiled z0-Miner v1.0.0 with per-device work counters. NVIDIA CUDA profile, optional Vulkan. Config logging and HTTPS checks using curl. Import Flight-Sheet-Z0.json and select your own registered z0w worker ID. Official pool only. Experimental until tested on a physical GPU with credited shares. See Z0/README.md at this tag."
           echo "created=true" >> "$GITHUB_OUTPUT"
       - name: Redownload all public assets and compare to build checksums
         if: steps.release.outputs.created == 'true'
@@ -75,9 +75,9 @@ jobs:
           set -euo pipefail
           mkdir public-check
           cd public-check
-          for name in z0-miner-1.0.0_hive.2.tar.gz z0-miner-1.0.0_hive.2-source.tar.gz BUILD.txt Flight-Sheet-Z0.json SHA256SUMS; do
-            curl -fsSL --retry 5 --retry-all-errors --max-time 60 "https://github.com/Driccine/hiveos-custom-miners/releases/download/z0-v1.0.0-hive.2/$name" -o "$name"
+          for name in z0-miner-1.0.0_hive.3.tar.gz z0-miner-1.0.0_hive.3-source.tar.gz BUILD.txt Flight-Sheet-Z0.json SHA256SUMS; do
+            curl -fsSL --retry 5 --retry-all-errors --max-time 60 "https://github.com/Driccine/hiveos-custom-miners/releases/download/z0-v1.0.0-hive.3/$name" -o "$name"
           done
           cmp SHA256SUMS ../dist/SHA256SUMS
           sha256sum --check ../dist/SHA256SUMS
-          tar -tzf z0-miner-1.0.0_hive.2.tar.gz
+          tar -tzf z0-miner-1.0.0_hive.3.tar.gz

@@ -1,6 +1,5 @@
 """Offline checks for a clean extract of the HiveOS package. No mining or registration."""
 import importlib.util
-import io
 import json
 import os
 from pathlib import Path
@@ -11,7 +10,6 @@ import sys
 import tempfile
 import time
 from unittest.mock import patch
-from urllib.error import HTTPError
 
 dist = Path(sys.argv[1]).resolve()
 fs = json.loads((Path(__file__).resolve().parents[1] / "Flight-Sheet-Z0.json").read_text())
@@ -23,9 +21,9 @@ worker = "z0w" + "0" * 12  # synthetic value only, never registered or queried
 assert cfg["install_url"].split("/")[-1] == "z0-miner-" + h.VERSION + ".tar.gz"
 assert cfg["miner"] == "z0-miner" and cfg["algo"] == "qpow"
 assert cfg["url"] == h.POOL
-assert cfg["template"] == "%WAL%.%WORKER_NAME%"
-assert cfg["user_config"] == "--engine wgpu"
-assert h.arguments(worker, "", "", "rig") == ["--account", worker + ".rig", "--pool-site", h.POOL, "--engine", "wgpu"]
+assert cfg["template"] == "%WAL%"
+assert cfg["user_config"] == "--engine cuda"
+assert h.arguments(worker, "", "", "rig") == ["--account", worker + ".rig", "--pool-site", h.POOL, "--engine", "cuda"]
 assert h.arguments(worker, h.POOL, "--devices 0,2 --engine cuda", "rig")[-4:] == ["--devices","0,2","--engine","cuda"]
 for value in ["--engine cpu", "--engine auto", "--cpu-workers 2", "--account other", "--address z01",
               "--devices 0,0", "--engine cuda --engine wgpu", "--devices 1;false", "--gpu-batch 0",
@@ -55,15 +53,46 @@ for bad in ["", "z0t1abc", "z01abc", "z0w123", worker + ".bad.rig", address[:20]
     except ValueError:
         continue
     raise AssertionError("Invalid identity accepted")
-for err in (HTTPError("", 404, "", {}, None), OSError("timeout"), None):
-    with patch.object(h, "urlopen", side_effect=err, return_value=io.BytesIO(b'{"worker_id":"another"}')):
+assert h.arguments(worker+".%WORKER_NAME%", "stratum+tcp://pool.z0.network:7777", "", "Ring_GPU_01")[1] == worker+".Ring_GPU_01"
+assert h.arguments(worker, "https://pool.z0.network/", "--engine wgpu", "test rig")[1] == worker + ".test_rig"
+assert h.arguments(worker, "https://pool.z0.network/", "--engine wgpu", "test rig")[-1] == "wgpu"
+for url in ("http://other.invalid", "https://pool.z0.network.invalid", "https://pool.z0.network@evil.invalid"):
+    try:
+        h.arguments(worker, url, "", "test")
+    except ValueError:
+        continue
+    raise AssertionError("Foreign pool accepted")
+
+# Simulated API, including the HTTP 403 seen by the former urllib diagnostic.
+def response(data, status=200, code=0):
+    return sp.CompletedProcess([],code,json.dumps(data).encode()+b"\n"+str(status).encode())
+
+lane = dict(algo="qpow",host="mine.z0.network",port=7777,cert_sha256="b"*64,token="test-only")
+valid = dict(pool=dict(network="z0-main"), lanes=[lane])
+for reply in (response({}, 404),response({},403),response({},429),response({},0,6),response({"worker_id":"another"})):
+    with patch.object(h.subprocess, "run", return_value=reply):
         try:
             h.verify_worker(worker)
-        except ValueError:
+        except ValueError as exc:
+            assert worker not in str(exc)
             continue
         raise AssertionError("Unconfirmed worker accepted")
-with patch.object(h, "urlopen", return_value=io.BytesIO(json.dumps({"worker_id":worker}).encode())):
+for data in (dict(valid, pool=dict(network="z0-dev")), dict(valid,lanes=[]), {},
+             dict(valid,lanes=[dict(lane,host="unrelated.invalid")]),
+             dict(valid,lanes=[dict(lane,cert_sha256="bad")])):
+    with patch.object(h.subprocess,"run", return_value=response(data)):
+        try:
+            h.lane_info()
+        except ValueError:
+            continue
+        raise AssertionError("Invalid lane accepted")
+with patch.object(h.subprocess, "run", return_value=response({"worker_id":worker})) as curl:
     h.verify_worker(worker)
+    cmd = curl.call_args[0][0]
+    assert cmd[-1] == h.POOL + "/api/miner/" + worker and "--insecure" not in cmd and "-k" not in cmd
+    assert "--user-agent" in cmd and "Accept: application/json" in cmd
+with patch.object(h.subprocess, "run", return_value=response(valid)):
+    assert h.lane_info() == ("mine.z0.network:7777",lane["cert_sha256"],lane["token"])
 
 with tempfile.TemporaryDirectory() as work:
     root = Path(work)
@@ -79,18 +108,31 @@ with tempfile.TemporaryDirectory() as work:
     def config(identity, pool=h.POOL, ok=True):
         # Wallet and config are deliberately NOT exported, as in HiveOS.
         return shell('source h-manifest.conf; CUSTOM_TEMPLATE="$1"; CUSTOM_URL="$2"; '
-                     'CUSTOM_USER_CONFIG="--engine wgpu"; WORKER_NAME=rig2; source h-config.sh',
+                     'CUSTOM_USER_CONFIG="--engine cuda"; WORKER_NAME=rig2; source h-config.sh',
                      identity, pool, ok=ok)
     assert shell('source h-manifest.conf; echo "$CUSTOM_NAME $CUSTOM_VERSION"').stdout.strip() == "z0-miner "+h.VERSION
     config(worker)
     assert json.loads(conf.read_text())[-1] == "rig2"
     assert config(worker, "https://invalid.invalid", ok=False).returncode and not conf.exists()
     config(worker + ".rig01")
-    with patch.object(h, "verify_worker") as check, patch.object(h.os, "execv") as start:
+    with patch.object(h, "verify_worker") as check, patch.object(h.os, "execv") as start, \
+            patch.dict(os.environ, {"Z0_ADDRESS":"stale","Z0_POOL_TOKEN":"stale"}), \
+            patch.object(h.subprocess, "run", return_value=response(valid)):
         h.run(conf)
         check.assert_called_once_with(worker)
         assert start.call_args[0][1][1:3] == ["--account",worker + ".rig01"]
+        argv = start.call_args[0][1]
+        assert argv[argv.index("--engine")+1] == "cuda" and "--cpu-workers" not in argv
+        assert argv[-4:] == ["--pool","mine.z0.network:7777","--pool-cert-sha256","b"*64]
+        assert "test-only" not in argv and os.environ["Z0_POOL_TOKEN"] == "test-only"
+        assert "Z0_ADDRESS" not in os.environ
     assert config("z01short", ok=False).returncode and not conf.exists()
+    short = "z01" + "q"*59
+    assert config(short+".Ring_GPU_01", "stratum+tcp://pool.z0.network:7777", ok=False).returncode
+    assert "Short Z0 address" in log.read_text() and short not in log.read_text()
+    assert shell("bash h-run.sh",ok=False).returncode and "Short Z0 address" in log.read_text()
+    assert not conf.exists()
+    log.unlink()
     def metrics():
         return shell('source h-stats.sh; echo "$khs $stats"').stdout.strip()
     assert metrics() == "0 null"
@@ -107,7 +149,7 @@ with tempfile.TemporaryDirectory() as work:
     # Check signal propagation and stdout piping using only a dummy executable in the copy.
     config(address)
     binary = pkg / "z0-miner"
-    binary.write_text('#!/bin/bash\nset -eu\n[[ $1 == --address && $5 == --pool-site && $8 == wgpu ]]\necho "ready $$"\nexec sleep 20\n')
+    binary.write_text('#!/bin/bash\nset -eu\n[[ $1 == --address && $5 == --pool-site && $8 == cuda ]]\necho "ready $$"\nexec sleep 20\n')
     binary.chmod(0o755)
     proc = sp.Popen([str(pkg/"h-run.sh")], env=env, cwd=work, stdout=sp.DEVNULL, stderr=sp.STDOUT)
     try:
