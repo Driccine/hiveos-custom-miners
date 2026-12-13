@@ -139,10 +139,13 @@ def unpack_python(archive, target, root="python"):
                 raise RuntimeError("lien d'archive Python sortant du runtime refuse")
             if not (member.isfile() or member.isdir() or member.issym() or member.islnk()):
                 raise RuntimeError("type d'archive Python non autorise")
-            if hasattr(tarfile, "data_filter"):
-                source.extract(member, str(target), filter="data")
-            else:
-                source.extract(member, str(target))
+            try:
+                if hasattr(tarfile, "data_filter"):
+                    source.extract(member, str(target), filter="data")
+                else:
+                    source.extract(member, str(target))
+            except tarfile.TarError as error:
+                raise RuntimeError("archive Python refusee: " + str(error))
 
 
 def runtime_env(python):
