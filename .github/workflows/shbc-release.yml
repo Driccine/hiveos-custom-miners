@@ -1,0 +1,64 @@
+name: SHBC HiveOS integration and experimental release
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['SHBC/**', '.github/workflows/shbc-release.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Configuration, telemetry, process lifecycle and bootstrap tests
+        run: python3 -B -m unittest discover -s SHBC/tests -v
+      - name: Install and verify private Python and pinned CUDA dependencies
+        id: runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          shbc_python=$(python3 -B -u SHBC/hiveos/bootstrap.py ensure)
+          echo "python=$shbc_python" >> "$GITHUB_OUTPUT"
+      - name: Reference hash and offline CUDA compilation for RTX 20 to 50
+        run: '"${{ steps.runtime.outputs.python }}" -B SHBC/tests/check_cuda_compile.py'
+      - name: Build and verify HiveOS archive
+        run: bash SHBC/build.sh
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: shbc-release
+          path: SHBC/dist/
+          if-no-files-found: error
+          retention-days: 7
+  publish:
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[release shbc-v0.1.0-hive.1]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: shbc-release
+          path: files
+      - name: Publish new experimental release, download and verify all assets
+        working-directory: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=shbc-v0.1.0-hive.1
+          sha256sum -c SHA256SUMS
+          gh release create "$tag" shbc-gpu-0.1.0_hive.1.tar.gz Flight-Sheet-SHBC.json SHA256SUMS \
+            --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title 'SHBC · HiveOS NVIDIA CUDA · 0.1.0_hive.1' \
+            --notes 'Version expérimentale. Intégration du moteur CUDA officiel SHBC, pool HTTPS https://shbeebpool.com/coin en mode public, installation Python/CuPy/CUDA privée et vérifiée (~860 Mo au premier démarrage), processus et statistiques par GPU, arrêt propre et benchmark sans pool. Sources et dépendances épinglées. Validation hors GPU : vecteurs CPU, compilation PTX/CUBIN SM75/86/89/120, configuration et supervision. Calcul réel sur le rig et premières shares encore à valider. Minimum GLIBC2.27 ; cible pilote595.91.07. Importer Flight-Sheet-SHBC.json et choisir un wallet SHBC. Instructions : SHBC/README.md.'
+          mkdir check
+          gh release download "$tag" --dir check
+          cmp SHA256SUMS check/SHA256SUMS
+          (cd check && sha256sum -c SHA256SUMS)

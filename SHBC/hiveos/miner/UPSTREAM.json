@@ -1,0 +1,12 @@
+{
+  "repository": "https://github.com/shbeebsloan-cyber/shbeeb-chain",
+  "commit": "8ba9ff2b69123431e997e1b1d61c3c908ba2fee8",
+  "source_directory": "contrib/shbeeb",
+  "license": "MIT",
+  "files": {
+    "COPYING": "b028769f3852a9368ab10bd754ff01ebb741f84a2fa658c9aff82a631bc6ecfc",
+    "gpu_miner.py": "e6a1340b7f228a2c2a7ba1619552b383a1aa95fcfb557758dfd46ab181908b15",
+    "shbeebhash.cl": "435fa9ef830aacbc4cf3444f46c36c92feab3b5258c1f07260439288a72c0572",
+    "shbeebhash.py": "4810fb7a139fb1c4a5138cf662ae426ebeaedd78cc4a84d7c136f52a5571efdf"
+  }
+}
