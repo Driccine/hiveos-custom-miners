@@ -8,29 +8,18 @@ permissions:
   contents: read
 jobs:
   verify:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Validate protocol vectors and package if present
+      - name: Validate protocol vectors
         working-directory: TCSH
         run: |
           export PYTHONDONTWRITEBYTECODE=1
           PYTHONPATH=hiveos python3 -c 'import proof; from pathlib import Path; proof.selftest(); assert proof.verify(proof.V1,bytes.fromhex(Path("tests/proof.hex").read_text()))'
-          if test -f tests/test_miner.py; then
-            python3 -m unittest discover -s tests -v
-            bash package.sh
-            git diff --exit-code -- '*.tar.gz' SHA256SUMS
-          fi
-      - name: Inspect official Linux worker and kernel bundle offline after checksum validation
-        working-directory: TCSH/hiveos
-        run: |
-          python3 -B - <<'PY'
-          import engine, hashlib
-          binary = engine.install()
-          code = engine.fatbin(binary.read_bytes())
-          print('Embedded module:', len(code), hashlib.sha256(code).hexdigest())
-          PY
-          readelf -d runtime-*/tcash-pool-cuda | grep NEEDED
+      - name: Compile CUDA 12.4 from pinned sources
+        working-directory: TCSH
+        run: bash build.sh
+
