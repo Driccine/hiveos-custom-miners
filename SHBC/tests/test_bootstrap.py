@@ -111,6 +111,54 @@ class BootstrapTests(unittest.TestCase):
         bootstrap.unpack_python(archive, target)
         self.assertEqual((target / "python/bin/python3").read_bytes(), b"python executable")
 
+    def test_archive_accepts_nested_relative_terminfo_symlink(self):
+        # Real CPython standalone archives contain these ../ links. Older
+        # tarfile data_filter backports can resolve the link against the wrong
+        # base even though both endpoints stay inside the Python directory.
+        archive = self.archive([
+            ("python", "dir", None), ("python/share", "dir", None),
+            ("python/share/terminfo", "dir", None),
+            ("python/share/terminfo/a", "dir", None),
+            ("python/share/terminfo/1", "dir", None),
+            ("python/share/terminfo/a/adm1178", "file", b"terminal definition"),
+            ("python/share/terminfo/1/1178", "link", "../a/adm1178"),
+        ])
+        target = self.root / "target"
+        target.mkdir()
+        bootstrap.unpack_python(archive, target)
+        symlink = target / "python/share/terminfo/1/1178"
+        self.assertTrue(symlink.is_symlink())
+        self.assertEqual(symlink.read_bytes(), b"terminal definition")
+
+    def test_archive_accepts_contained_hardlink(self):
+        archive = self.archive([
+            ("python", "dir", None), ("python/lib", "dir", None),
+            ("python/lib/original", "file", b"shared contents"),
+            ("python/lib/alias", "hardlink", "python/lib/original"),
+        ])
+        target = self.root / "target"
+        target.mkdir()
+        bootstrap.unpack_python(archive, target)
+        self.assertEqual((target / "python/lib/alias").read_bytes(), b"shared contents")
+        self.assertEqual((target / "python/lib/alias").stat().st_ino,
+                         (target / "python/lib/original").stat().st_ino)
+
+    def test_archive_strips_setuid_setgid_and_preserves_executable(self):
+        archive = self.root / "input.tar.gz"
+        with tarfile.open(str(archive), "w:gz") as stream:
+            directory = tarfile.TarInfo("python")
+            directory.type, directory.mode = tarfile.DIRTYPE, 0o755
+            stream.addfile(directory)
+            executable = tarfile.TarInfo("python/executable")
+            executable.mode, executable.size = 0o6755, 4
+            stream.addfile(executable, io.BytesIO(b"code"))
+        target = self.root / "target"
+        target.mkdir()
+        bootstrap.unpack_python(archive, target)
+        mode = (target / "python/executable").stat().st_mode
+        self.assertEqual(mode & 0o7000, 0)
+        self.assertEqual(mode & 0o111, 0o111)
+
     def test_archive_rejects_traversal_absolute_paths_and_special_files(self):
         cases = [("python/../../escape", "file", b"x"), ("/python/escape", "file", b"x"),
                  ("python/bin/link", "link", "/etc/passwd"),

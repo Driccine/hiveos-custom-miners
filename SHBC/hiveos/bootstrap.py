@@ -128,6 +128,7 @@ def unpack_python(archive, target, root="python"):
                 if link.startswith("/") or (resolved != root and not resolved.startswith(root + "/")):
                     raise RuntimeError("lien d'archive Python non autorise")
         allowed = (target / root).resolve()
+        directories, hardlinks = [], []
         for member in members:
             path = target / member.name
             checked = [path.resolve()]
@@ -139,13 +140,29 @@ def unpack_python(archive, target, root="python"):
                 raise RuntimeError("lien d'archive Python sortant du runtime refuse")
             if not (member.isfile() or member.isdir() or member.issym() or member.islnk()):
                 raise RuntimeError("type d'archive Python non autorise")
-            try:
-                if hasattr(tarfile, "data_filter"):
-                    source.extract(member, str(target), filter="data")
-                else:
-                    source.extract(member, str(target))
-            except tarfile.TarError as error:
-                raise RuntimeError("archive Python refusee: " + str(error))
+            # Extract only the four explicitly permitted types ourselves. This
+            # keeps relative-link semantics consistent on HiveOS Python 3.6-3.10
+            # and newer Python releases; no owner or special mode is restored.
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if member.isdir():
+                path.mkdir(exist_ok=True)
+                directories.append((path, member.mode & 0o777))
+            elif member.issym():
+                os.symlink(member.linkname, str(path))
+            elif member.islnk():
+                hardlinks.append((path, target / member.linkname))
+            else:
+                with contextlib.closing(source.extractfile(member)) as content, open(str(path), "wb") as output:
+                    shutil.copyfileobj(content, output)
+                os.chmod(str(path), member.mode & 0o777)
+        for path, link in hardlinks:
+            if any(os.path.commonpath([str(allowed), str(p.resolve())]) != str(allowed) for p in (path, link)):
+                raise RuntimeError("lien physique sortant du runtime refuse")
+            if not link.is_file():
+                raise RuntimeError("cible de lien physique absente ou non reguliere")
+            os.link(str(link), str(path))
+        for path, mode in reversed(directories):
+            os.chmod(str(path), mode)
 
 
 def runtime_env(python):
