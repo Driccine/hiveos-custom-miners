@@ -8,8 +8,10 @@ trap 'rm -rf -- "$SHBC_BUILD_TEMP"' EXIT
 SHBC_PACKAGE_DIR="$SHBC_BUILD_TEMP/$CUSTOM_NAME"
 mkdir -p "$SHBC_PACKAGE_DIR/miner" dist
 python3 -B hiveos/bootstrap.py verify-source
+patch --silent --output="$SHBC_BUILD_TEMP/gpu_miner.py" hiveos/miner/gpu_miner.upstream.py hiveos/miner/gpu_miner.hive.patch
+cmp "$SHBC_BUILD_TEMP/gpu_miner.py" hiveos/miner/gpu_miner.py
 cp hiveos/*.py hiveos/*.sh hiveos/h-manifest.conf hiveos/dependencies.json hiveos/requirements.lock "$SHBC_PACKAGE_DIR/"
-cp hiveos/miner/*.py hiveos/miner/*.cl hiveos/miner/COPYING hiveos/miner/UPSTREAM.json "$SHBC_PACKAGE_DIR/miner/"
+cp hiveos/miner/*.py hiveos/miner/*.cl hiveos/miner/*.patch hiveos/miner/COPYING hiveos/miner/UPSTREAM.json "$SHBC_PACKAGE_DIR/miner/"
 cp README.md THIRD-PARTY.md "$SHBC_PACKAGE_DIR/"
 chmod 755 "$SHBC_PACKAGE_DIR/"*.sh
 for SHBC_SCRIPT in "$SHBC_PACKAGE_DIR/"*.sh; do bash -n "$SHBC_SCRIPT"; done

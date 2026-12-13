@@ -1,0 +1,107 @@
+--- gpu_miner.upstream.py
++++ gpu_miner.py
+@@ -354,7 +354,11 @@
+     pip install cupy-cuda12x  (or cupy-cuda11x for older drivers)
+     """
+ 
+-    def __init__(self, batch, device_index=0):
++    def __init__(self, batch, device_index=0, cpu_pause_ms=1):
++        if (not isinstance(cpu_pause_ms, int) or isinstance(cpu_pause_ms, bool)
++                or not 0 <= cpu_pause_ms <= 20):
++            raise ValueError("cpu_pause_ms must be an integer between 0 and 20")
++        self.cpu_pause_s = cpu_pause_ms / 1000.0
+         os.environ.setdefault("CUPY_TF32", "0")  # TF32 would round; float32 SGEMM is exact for ShbeebHash values
+         import cupy as cp
+         self.cp = cp
+@@ -372,6 +376,12 @@
+         self.d_found = cp.empty(1, dtype=cp.uint32)
+         self.d_hashes = cp.empty(32 * self.batch, dtype=cp.uint8)
+         self.d_target = cp.zeros(32, dtype=cp.uint8)
++        # A regular ndarray.get() synchronizes the CUDA stream with the driver's
++        # default wait policy, which may spin a CPU core for every GPU worker.
++        # Reuse a pinned result buffer and sleep on an event after the async copy.
++        self._found_host_mem = cp.cuda.alloc_pinned_memory(np.dtype(np.uint32).itemsize)
++        self._found_host = np.frombuffer(self._found_host_mem, dtype=np.uint32, count=1)
++        self._batch_done = cp.cuda.Event(block=True, disable_timing=True)
+ 
+     def set_template(self, prefix76):
+         cp = self.cp
+@@ -394,7 +404,15 @@
+         cp.matmul(self.d_A[:rows], self.d_B, out=self.d_C[:rows])
+         self.k_finish(((count + tpb - 1) // tpb,), (tpb,), (self.d_prefix, st, self.d_C, self.d_target, self.d_found,
+                                                           self.d_hashes, np.uint32(1 if keep else 0), cnt))
+-        return count, int(self.d_found.get()[0])
++        stream = cp.cuda.get_current_stream()
++        self.d_found.get(out=self._found_host, stream=stream, blocking=False)
++        self._batch_done.record(stream)
++        self._batch_done.synchronize()
++        # This optional pause gives the host scheduler time between batches. It
++        # can reduce throughput; hashes, target and nonce range stay unchanged.
++        if self.cpu_pause_s:
++            time.sleep(self.cpu_pause_s)
++        return count, int(self._found_host[0])
+ 
+     def pow_hashes(self, prefix, nonces):
+         self.set_template(prefix)
+@@ -477,9 +495,28 @@
+     if a.device != "cuda" and "NVIDIA" not in getattr(hasher, "name", "").upper():
+         return None
+     try:
+-        out = subprocess.run(["nvidia-smi", "--query-gpu=power.draw", "--format=csv,noheader,nounits", "-i", str(a.gpu)],
+-                             capture_output=True, text=True, timeout=5).stdout.strip()
+-        return float(out.splitlines()[0])
++        import re
++        selector = str(a.gpu)
++        if a.device == "cuda":
++            visible = os.environ.get("CUDA_VISIBLE_DEVICES", "").strip()
++            if re.fullmatch(r"GPU-[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}", visible):
++                # CUDA logical index 0 is remapped inside each HiveOS worker;
++                # nvidia-smi needs the physical UUID, not that logical index.
++                selector = visible
++            elif getattr(hasher, "cp", None) is not None:
++                selector = hasher.cp.cuda.runtime.deviceGetPCIBusId(getattr(hasher, "device_index", a.gpu))
++                if isinstance(selector, bytes):
++                    selector = selector.decode("ascii")
++                if not isinstance(selector, str) or not re.fullmatch(
++                        r"(?:[0-9A-Fa-f]{4}|[0-9A-Fa-f]{8}):[0-9A-Fa-f]{2}:[0-9A-Fa-f]{2}\.[0-7]", selector):
++                    return None  # Never attribute another physical GPU's power to this CUDA worker.
++        result = subprocess.run(["nvidia-smi", "--query-gpu=power.draw", "--format=csv,noheader,nounits", "-i", selector],
++                                capture_output=True, text=True, timeout=5)
++        values = result.stdout.strip().splitlines()
++        if result.returncode or len(values) != 1:
++            return None
++        watts = float(values[0])
++        return watts if 0 <= watts < float("inf") else None
+     except Exception:
+         return None
+ 
+@@ -642,6 +679,8 @@
+     ap.add_argument("--torch", action="store_true", help="use the PyTorch engine for cuda instead of CuPy")
+     ap.add_argument("--platform", help="OpenCL platform name to use, e.g. AMD (default: first with a GPU)")
+     ap.add_argument("--batch", type=int, help="nonces per GPU call (default 16384 on CUDA, 4096 otherwise)")
++    ap.add_argument("--cpu-pause-ms", type=int, default=1,
++                    help="CUDA host pause after each batch, 0-20 ms (default 1; blocking GPU wait always enabled)")
+     ap.add_argument("--blocks", type=int, default=0, help="stop after this many blocks (0 = forever)")
+     ap.add_argument("--pool", help="mine in a pool instead of with your own node, e.g. https://shbeebpool.com/coin")
+     ap.add_argument("--mode", choices=("solo", "public"), default="solo",
+@@ -653,6 +692,8 @@
+     ap.add_argument("--bench", type=float, nargs="?", const=60, metavar="SECONDS",
+                     help="measure this card's speed (default 60 s) and print one line to share; no node or pool needed")
+     a = ap.parse_args()
++    if not 0 <= a.cpu_pause_ms <= 20:
++        ap.error("--cpu-pause-ms must be between 0 and 20")
+     if not a.bench and not a.address:
+         ap.error("--address is required (or use --bench to only measure speed)")
+ 
+@@ -675,9 +716,10 @@
+     if a.batch is None:
+         a.batch = 16384 if a.device == "cuda" and not a.torch else 4096  # NVIDIA L4: 263k/s at 16384 vs 158k at 4096
+     if a.device == "cuda" and not a.torch:
+-        hasher = CudaHasher(a.batch, a.gpu)
++        hasher = CudaHasher(a.batch, a.gpu, cpu_pause_ms=a.cpu_pause_ms)
+         opencl_self_test(hasher)
+         print(f"CUDA on {hasher.name}: self-test passed (matches the ShbeebHash reference; all work on the GPU)", flush=True)
++        print(f"CPU wait: blocking CUDA event; pause {a.cpu_pause_ms} ms per batch; LA target must be checked on the rig", flush=True)
+         label = f"CUDA {hasher.name}"
+     elif a.device == "opencl":
+         hasher = OpenCLHasher(a.batch, a.platform, a.gpu)

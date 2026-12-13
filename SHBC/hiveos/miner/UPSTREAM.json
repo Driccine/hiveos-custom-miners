@@ -5,8 +5,24 @@
   "license": "MIT",
   "files": {
     "COPYING": "b028769f3852a9368ab10bd754ff01ebb741f84a2fa658c9aff82a631bc6ecfc",
+    "gpu_miner.py": "3f33f91bf4f7abe12d9eadd29ddf7aaee7dba2dd6b37af53cdfac231eb2b6962",
+    "shbeebhash.cl": "435fa9ef830aacbc4cf3444f46c36c92feab3b5258c1f07260439288a72c0572",
+    "shbeebhash.py": "4810fb7a139fb1c4a5138cf662ae426ebeaedd78cc4a84d7c136f52a5571efdf",
+    "gpu_miner.upstream.py": "e6a1340b7f228a2c2a7ba1619552b383a1aa95fcfb557758dfd46ab181908b15",
+    "gpu_miner.hive.patch": "3f2184a8d442da35a79c477a153b01a0bafeb6a91c235dd348d7556145df4f3d"
+  },
+  "upstream_files": {
+    "COPYING": "b028769f3852a9368ab10bd754ff01ebb741f84a2fa658c9aff82a631bc6ecfc",
     "gpu_miner.py": "e6a1340b7f228a2c2a7ba1619552b383a1aa95fcfb557758dfd46ab181908b15",
     "shbeebhash.cl": "435fa9ef830aacbc4cf3444f46c36c92feab3b5258c1f07260439288a72c0572",
     "shbeebhash.py": "4810fb7a139fb1c4a5138cf662ae426ebeaedd78cc4a84d7c136f52a5571efdf"
-  }
+  },
+  "local_changes": [
+    {
+      "file": "gpu_miner.py",
+      "patch": "gpu_miner.hive.patch",
+      "original": "gpu_miner.upstream.py",
+      "description": "Pinned host result buffer, asynchronous result copy followed by a blocking CUDA event, configurable 0-20 ms host pause (default 1 ms), and benchmark power attributed by GPU UUID or PCI identity. GPU kernels and proof-of-work arithmetic unchanged."
+    }
+  ]
 }

@@ -19,6 +19,7 @@ from hive import atomic_json, load_config, numeric, pci_identity, read_json
 
 ROOT = Path(__file__).resolve().parent
 PRINT_LOCK = threading.Lock()
+START_STAGGER_SECONDS = 2.0
 
 
 def log(message):
@@ -54,6 +55,7 @@ def child_command(root, config, gpu, state_dir):
             "--device", "cuda", "--gpu", "0", "--address", config["address"],
             "--worker", worker, "--pool", config["pool"], "--mode", config["mode"],
             "--batch", str(config["batch"]), "--report-every", str(config["report_every"]),
+            "--cpu-pause-ms", str(config.get("cpu_pause_ms", 1)),
             "--stats-file", str(Path(state_dir) / "gpu{}.json".format(gpu["index"]))]
 
 
@@ -61,7 +63,8 @@ def child_environment(gpu):
     environment = os.environ.copy()
     environment.update(CUDA_VISIBLE_DEVICES=gpu["uuid"], CUDA_DEVICE_ORDER="PCI_BUS_ID",
                        CUPY_TF32="0", NVIDIA_TF32_OVERRIDE="0", PYTHONUNBUFFERED="1",
-                       OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
+                       OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1",
+                       OMP_WAIT_POLICY="PASSIVE")
     return environment
 
 
@@ -98,9 +101,10 @@ def gpu_selection(value):
     return requested
 
 
-def benchmark_command(root, seconds, batch):
+def benchmark_command(root, seconds, batch, cpu_pause_ms=1):
     return [sys.executable, "-B", "-u", str(Path(root) / "miner" / "gpu_miner.py"),
-            "--device", "cuda", "--gpu", "0", "--bench", str(seconds), "--batch", str(batch)]
+            "--device", "cuda", "--gpu", "0", "--bench", str(seconds), "--batch", str(batch),
+            "--cpu-pause-ms", str(cpu_pause_ms)]
 
 
 class Supervisor:
@@ -144,7 +148,22 @@ class Supervisor:
             self.config["pool"], self.config["mode"]))
         for gpu in devices:
             if self.stop_event.is_set():
-                return
+                return 0
+            if self.children:
+                # Spread NVRTC compilation and CPU reference self-tests across cards.
+                # Continue checking child exits and stop requests during the wait.
+                deadline = self.children[-1]["launched"] + START_STAGGER_SECONDS
+                while True:
+                    if self.stop_event.is_set():
+                        return 0
+                    failure = self.check_liveness()
+                    if failure is not None:
+                        return failure
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    if self.stop_event.wait(min(0.25, remaining)):
+                        return 0
             process = subprocess.Popen(child_command(self.root, self.config, gpu, self.state_dir),
                                        env=child_environment(gpu), cwd=str(self.root),
                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -158,7 +177,10 @@ class Supervisor:
             thread.start()
             log("[GPU {}] Starting {} at PCI {} (PID {}); hashrate not confirmed yet.".format(
                 gpu["index"], gpu["name"], gpu["pci"], process.pid))
-        self.save()
+            # One fresh heartbeat per launch keeps long multi-GPU start sequences
+            # visible to HiveOS, including cards which have not started yet.
+            self.save()
+        return None
 
     def check_liveness(self, now=None):
         now = time.monotonic() if now is None else now
@@ -187,7 +209,8 @@ class Supervisor:
             if now - last > timeout:
                 log("[GPU {}] No fresh positive hashrate for {} seconds. Check CUDA self-test, pool and dependency errors above; stopping all workers.".format(gpu["index"], timeout))
                 return 1
-        if self.children and all(child["last_progress"] is not None for child in self.children):
+        if (self.children and len(self.children) == len(self.manifest.get("gpus", [])) and
+                all(child["last_progress"] is not None for child in self.children)):
             self.manifest["status"] = "running"
         return None
 
@@ -232,7 +255,10 @@ class Supervisor:
                 for signum in (signal.SIGINT, signal.SIGTERM):
                     previous_handlers[signum] = signal.signal(signum, lambda _s, _f: self.stop_event.set())
             devices = self.prepare()
-            self.start(devices)
+            startup_result = self.start(devices)
+            if startup_result is not None:
+                code = startup_result
+                return min(255, code)
             last_telemetry, last_save = time.monotonic(), time.monotonic()
             while not self.stop_event.wait(0.5):
                 failure = self.check_liveness()
@@ -266,7 +292,7 @@ class Supervisor:
         return min(255, code)
 
 
-def benchmark(requested=None, seconds=15, batch=4096, root=ROOT):
+def benchmark(requested=None, seconds=15, batch=4096, root=ROOT, cpu_pause_ms=1):
     """Run upstream's local CUDA benchmark sequentially, without a payout address.
 
     The supervisor lock prevents concurrent mining/benchmark processes using this
@@ -275,6 +301,8 @@ def benchmark(requested=None, seconds=15, batch=4096, root=ROOT):
     if (not isinstance(seconds, int) or isinstance(seconds, bool) or not 1 <= seconds <= 600 or
             not isinstance(batch, int) or isinstance(batch, bool) or not 4 <= batch <= 65536 or batch % 4):
         raise ValueError("Benchmark seconds must be 1-600; batch must be a multiple of 4 from 4 to 65536.")
+    if not isinstance(cpu_pause_ms, int) or isinstance(cpu_pause_ms, bool) or not 0 <= cpu_pause_ms <= 20:
+        raise ValueError("--cpu-pause-ms must be an integer from 0 to 20; default 1.")
     controller = Supervisor({}, root=root)
     previous_handlers = {}
     interrupted = [0]
@@ -294,7 +322,7 @@ def benchmark(requested=None, seconds=15, batch=4096, root=ROOT):
             if controller.stop_event.is_set():
                 return interrupted[0] or 130
             log("[GPU {}] Benchmarking {} at PCI {}.".format(gpu["index"], gpu["name"], gpu["pci"]))
-            process = subprocess.Popen(benchmark_command(controller.root, seconds, batch),
+            process = subprocess.Popen(benchmark_command(controller.root, seconds, batch, cpu_pause_ms),
                                        env=child_environment(gpu), cwd=str(controller.root),
                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                        universal_newlines=True, bufsize=1, start_new_session=True)
@@ -338,9 +366,11 @@ def main():
     bench.add_argument("--gpus", type=gpu_selection, default=None, metavar="all|0,1")
     bench.add_argument("--seconds", type=int, default=15)
     bench.add_argument("--batch", type=int, default=4096)
+    bench.add_argument("--cpu-pause-ms", type=int, default=1,
+                       help="Sleep between CUDA batches, 0-20 ms; 0 only disables this extra pause")
     args = parser.parse_args()
     if args.command == "bench":
-        return benchmark(args.gpus, args.seconds, args.batch)
+        return benchmark(args.gpus, args.seconds, args.batch, cpu_pause_ms=args.cpu_pause_ms)
     return Supervisor(load_config(args.config)).run()
 
 

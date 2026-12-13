@@ -129,6 +129,7 @@ def configuration(template, pool, password, extra, rig):
     parser = ConfigParser(allow_abbrev=False, add_help=False)
     parser.add_argument("--gpus", default="all")
     parser.add_argument("--batch", type=int, default=4096)
+    parser.add_argument("--cpu-pause-ms", type=int, default=1)
     parser.add_argument("--report-every", type=int, default=15)
     parser.add_argument("--startup-timeout", type=int, default=180)
     parser.add_argument("--stall-timeout", type=int, default=180)
@@ -144,6 +145,8 @@ def configuration(template, pool, password, extra, rig):
             raise ValueError("Each GPU index must appear once.")
     if not 4 <= options.batch <= 65536 or options.batch % 4:
         raise ValueError("Batch must be a multiple of 4 between 4 and 65536; default 4096.")
+    if not 0 <= options.cpu_pause_ms <= 20:
+        raise ValueError("--cpu-pause-ms must be an integer from 0 to 20; default 1.")
     if not 5 <= options.report_every <= 60:
         raise ValueError("--report-every must be between 5 and 60 seconds.")
     if (not 60 <= options.startup_timeout <= 900 or
@@ -151,6 +154,7 @@ def configuration(template, pool, password, extra, rig):
         raise ValueError("Timeouts must be 60-900 seconds; stall timeout must allow at least three reports.")
     return dict(schema=1, address=address, worker=worker, pool=pool.rstrip("/"),
                 mode=options.mode or mode, gpus=devices, batch=options.batch,
+                cpu_pause_ms=options.cpu_pause_ms,
                 report_every=options.report_every, startup_timeout=options.startup_timeout,
                 stall_timeout=options.stall_timeout)
 
@@ -182,6 +186,10 @@ def load_config(path):
         if not isinstance(value, int) or isinstance(value, bool):
             raise ValueError("Invalid configuration field: " + key)
         extra.extend(("--" + key.replace("_", "-"), str(value)))
+    cpu_pause_ms = data.get("cpu_pause_ms", 1)  # Existing v0.1.0_hive.1 flight sheets remain valid.
+    if not isinstance(cpu_pause_ms, int) or isinstance(cpu_pause_ms, bool):
+        raise ValueError("Invalid configuration field: cpu_pause_ms")
+    extra.extend(("--cpu-pause-ms", str(cpu_pause_ms)))
     gpus = data.get("gpus")
     if gpus is not None:
         if (not isinstance(gpus, list) or not gpus or

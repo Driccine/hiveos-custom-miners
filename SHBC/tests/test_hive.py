@@ -41,7 +41,28 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(config["pool"], "https://shbeebpool.com/coin")
         self.assertEqual(config["mode"], "public")
         self.assertEqual(config["batch"], 4096)
+        self.assertEqual(config["cpu_pause_ms"], 1)
         self.assertIsNone(config["gpus"])
+
+    def test_cpu_pause_bounds_and_legacy_configuration(self):
+        for value in (0, 1, 20):
+            self.assertEqual(self.config(extra="--cpu-pause-ms " + str(value))["cpu_pause_ms"], value)
+        for value in ("-1", "21", "1.5", "false"):
+            with self.assertRaises(ValueError):
+                self.config(extra="--cpu-pause-ms " + value)
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "config.json"
+            old_config = self.config()
+            old_config.pop("cpu_pause_ms")
+            hive.atomic_json(path, old_config)
+            self.assertEqual(hive.load_config(path)["cpu_pause_ms"], 1)
+            for value in (0, 20):
+                hive.atomic_json(path, dict(old_config, cpu_pause_ms=value))
+                self.assertEqual(hive.load_config(path)["cpu_pause_ms"], value)
+            for invalid in (-1, 21, True, None, 1.5, "1"):
+                hive.atomic_json(path, dict(old_config, cpu_pause_ms=invalid))
+                with self.assertRaises(ValueError):
+                    hive.load_config(path)
 
     def test_worker_resolution_and_uppercase_bech32(self):
         config = self.config(template=ADDRESS.upper() + ".%WORKER_NAME%", rig="RingGPU01")
@@ -82,7 +103,7 @@ class ConfigurationTests(unittest.TestCase):
 CUSTOM_TEMPLATE='%s.RingGPU01'
 CUSTOM_URL='https://shbeebpool.com/coin'
 CUSTOM_PASS=public
-CUSTOM_USER_CONFIG='--gpus 0,5 --batch 2048'
+CUSTOM_USER_CONFIG='--gpus 0,5 --batch 2048 --cpu-pause-ms 7'
 CUSTOM_CONFIG_FILENAME="$1"
 WORKER_NAME=UnusedFallback
 before="$PWD"
@@ -97,6 +118,7 @@ test "$PWD" = "$before"
             self.assertEqual(config["address"], ADDRESS)
             self.assertEqual(config["gpus"], [0, 5])
             self.assertEqual(config["batch"], 2048)
+            self.assertEqual(config["cpu_pause_ms"], 7)
             self.assertEqual(hive.load_config(output), config)
             self.assertNotIn(ADDRESS, result.stdout)
 

@@ -41,7 +41,7 @@ def verify_source(base=BASE):
     provenance = json.loads((source / "UPSTREAM.json").read_text())
     for name, expected in provenance["files"].items():
         if pathlib.Path(name).name != name or sha256(source / name) != expected:
-            raise RuntimeError("integrite du source officiel invalide: " + name)
+            raise RuntimeError("integrite du source ou du correctif invalide: " + name)
     return provenance["commit"]
 
 
@@ -249,7 +249,7 @@ def main():
     if action == "ensure":
         print(str(ensure()), flush=True)
     elif action == "verify-source":
-        print("SHBC source officiel SHA-256 OK: " + verify_source())
+        print("SHBC source et correctifs SHA-256 OK; revision amont: " + verify_source())
     else:
         raise RuntimeError("usage: bootstrap.py ensure|verify-source")
 
