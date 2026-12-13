@@ -22,4 +22,45 @@ jobs:
       - name: Compile CUDA 12.4 from pinned sources
         working-directory: TCSH
         run: bash build.sh
+      - name: Test HiveOS scripts and Stratum offline, verify ABI with a simulated device
+        working-directory: TCSH
+        run: |
+          python3 -B -m unittest discover -s tests -v
+          bash tests/abi.sh
+          bash package.sh
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: tcsh-release
+          path: TCSH/dist/
+          if-no-files-found: error
+          retention-days: 7
+  publish:
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[release tcsh-v0.5.0-hive.1]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: tcsh-release
+          path: files
+      - name: Publish new experimental release and recheck all three assets
+        working-directory: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=tcsh-v0.5.0-hive.1
+          sha256sum -c SHA256SUMS
+          gh release create "$tag" tcsh-gpu-0.5.0_hive.1.tar.gz Flight-Sheet-TCSH.json SHA256SUMS \
+            --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title 'TCSH • HiveOS NVIDIA CUDA 12.4 • 0.5.0_hive.1' \
+            --notes 'Version expérimentale. Le mineur CUDA est compilé depuis les sources TCASH. Réservé aux RTX 20, 30 et 40 sous HiveOS. Tests hors ligne uniquement. Vérifier les premières shares sur un rig. Importer Flight-Sheet-TCSH.json et choisir un wallet Mainnet TCSH. Aucun installateur Desktop requis. Instructions dans TCSH/README.md.'
+          mkdir check
+          gh release download "$tag" --dir check
+          cmp SHA256SUMS check/SHA256SUMS
+          (cd check; sha256sum -c SHA256SUMS)
 

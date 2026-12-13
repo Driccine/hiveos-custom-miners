@@ -1,0 +1,26 @@
+{
+  "name": "TCASH - TCSH - NVIDIA CUDA 12.4",
+  "isFavorite": false,
+  "items": [
+    {
+      "coin": "TCSH",
+      "pool_ssl": false,
+      "pool_urls": [
+        "stratum+tcp://pool.tcash.one:3334"
+      ],
+      "dpool_ssl": false,
+      "miner": "custom",
+      "miner_alt": "tcsh-gpu",
+      "miner_config": {
+        "url": "stratum+tcp://pool.tcash.one:3334",
+        "algo": "equihash",
+        "pass": "x",
+        "miner": "tcsh-gpu",
+        "template": "%WAL%.%WORKER_NAME%",
+        "install_url": "https://github.com/Driccine/hiveos-custom-miners/releases/download/tcsh-v0.5.0-hive.1/tcsh-gpu-0.5.0_hive.1.tar.gz",
+        "user_config": "--devices all"
+      },
+      "pool_geo": []
+    }
+  ]
+}

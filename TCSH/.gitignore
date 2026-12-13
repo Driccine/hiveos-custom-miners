@@ -1,0 +1,6 @@
+__pycache__/
+build/
+dist/
+hiveos/config.json
+hiveos/status.json
+hiveos/miner.lock

@@ -25,7 +25,7 @@ if [[ ! -e "$src/REVISION" ]]; then
     echo "$rev" > "$src/REVISION"
 fi
 test "$(cat "$src/REVISION")" = "$rev"
-if [[ -f upstream.sha256 ]]; then (cd "$src"; sha256sum -c ../../upstream.sha256); fi
+(cd "$src"; sha256sum -c ../../upstream.sha256)
 (cd "$src"; sha256sum gpu/worker.cpp vendor/cuda_djezo/* vendor/opencl/tcash_eh_blake3.h)
 dep cuda_cccl 12.4.127 e1636f27a142d24e73dfd831c54bbf5575b498fd5900648d7372fae46f824fdf
 dep cuda_cudart 12.4.127 0483bff9a36e7a44465db3cd42874f6f70f019297dcf803fbefcbf58d7448c8f
