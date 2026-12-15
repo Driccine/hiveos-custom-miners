@@ -1,0 +1,116 @@
+--- a/gpu/tg_engine.cpp
++++ b/gpu/tg_engine.cpp
+@@ -17,6 +17,7 @@
+ #include <string>
+ #include <vector>
+ #include <map>
++#include <set>
+ #include <mutex>
+ #include <chrono>
+ #include <algorithm>
+@@ -79,6 +80,9 @@
+     CUresult(CUAPI* GetErrorString)(CUresult, const char**);
+ };
+ static Cu cu;
++// Optional CUDA introspection, not needed by the mining path.
++static CUresult(CUAPI* func_attr)(int*, int, CUfunction) = nullptr;
++static CUresult(CUAPI* active_blocks)(int*, CUfunction, int, size_t) = nullptr;
+ static bool g_cu_ok = false;
+ static std::string g_last_error;
+ static std::mutex g_mtx;
+@@ -126,6 +130,13 @@
+     SYM(LaunchKernel, "cuLaunchKernel");
+     SYM(GetErrorString, "cuGetErrorString");
+ #undef SYM
++#ifdef _WIN32
++    func_attr = (decltype(func_attr))(void*)GetProcAddress(h, "cuFuncGetAttribute");
++    active_blocks = (decltype(active_blocks))(void*)GetProcAddress(h, "cuOccupancyMaxActiveBlocksPerMultiprocessor");
++#else
++    func_attr = (decltype(func_attr))dlsym(h, "cuFuncGetAttribute");
++    active_blocks = (decltype(active_blocks))dlsym(h, "cuOccupancyMaxActiveBlocksPerMultiprocessor");
++#endif
+     void** p = (void**)&cu;
+     for (size_t i = 0; i < sizeof(Cu) / sizeof(void*); i++)
+         if (!p[i]) { err = "CUDA driver too old (missing entry point)"; return false; }
+@@ -216,6 +227,53 @@
+ 
+ static const char* KN[11] = { "first_b3", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "last", "layout" };
+ 
++// Single launch plan used for dispatch AND diagnostics. Keep each block dimension
++// consistent with the templates in tg_kernels.cu.
++struct Dispatch { int k; unsigned g, b; };
++static const Dispatch* solver_plan(int mode)
++{
++    static constexpr Dispatch mode1[] = {
++        {0, 8192, 128}, {1, 4096, 512}, {2, 2048, 640}, {3, 2048, 640}, {4, 2048, 640},
++        {5, 2048, 640}, {6, 2048, 512}, {7, 2048, 512}, {8, 2048, 512}, {9, 4096, 128}
++    };
++    static constexpr Dispatch mode2[] = {
++        {0, 8192, 128}, {1, 4096, 512}, {2, 4096, 512}, {3, 4096, 512}, {4, 4096, 512},
++        {5, 4096, 512}, {6, 4096, 256}, {7, 4096, 256}, {8, 4096, 256}, {9, 4096, 128}
++    };
++    return mode == 1 ? mode1 : mode2;
++}
++
++static void report_map(Dev* d)
++{
++    const char* enable = getenv("TCASH_CUDA_MAP");
++    if (!enable || strcmp(enable, "1") != 0) return;
++    static std::set<int> reported;
++    if (!reported.insert(d->ordinal).second) return; // once per process, not per autotune trial
++    if (!func_attr || !active_blocks) {
++        fprintf(stderr, "CUDA MAP GPU%d: driver introspection unavailable\n", d->ordinal);
++        return;
++    }
++    int max_sm = 0;
++    if (cu.DeviceGetAttribute(&max_sm, 39 /* MAX_THREADS_PER_MULTIPROCESSOR */, d->dev) != 0)
++        max_sm = 0;
++    fprintf(stderr, "CUDA MAP GPU%d sm_%d %s mode=%d SMs=%d max_threads_SM=%d\n",
++            d->ordinal, d->cc, d->image.c_str(), d->mode, d->sms, max_sm);
++    const Dispatch* plan = solver_plan(d->mode);
++    for (int i = 0; i < 10; ++i) {
++        CUfunction f = d->f[plan[i].k];
++        int regs = -1, shared = -1, local = -1, binary = -1, blocks = -1;
++        if (func_attr(&regs, 4 /* NUM_REGS */, f) != 0) regs = -1;
++        if (func_attr(&shared, 1 /* SHARED_SIZE_BYTES */, f) != 0) shared = -1;
++        if (func_attr(&local, 3 /* LOCAL_SIZE_BYTES */, f) != 0) local = -1;
++        if (func_attr(&binary, 6 /* BINARY_VERSION */, f) != 0) binary = -1;
++        if (active_blocks(&blocks, f, (int)plan[i].b, 0) != 0) blocks = -1;
++        double occupancy = blocks >= 0 && max_sm > 0 ? 100.0 * blocks * plan[i].b / max_sm : -1;
++        // -1 means unavailable, never a measured hardware result.
++        fprintf(stderr, "CUDA MAP GPU%d R%d grid=%u threads=%u binary_sm=%d regs/thread=%d shared_B/block=%d local_B/thread=%d max_blocks/SM=%d occupancy_est_pct=%.1f\n",
++                d->ordinal, i, plan[i].g, plan[i].b, binary, regs, shared, local, blocks, occupancy);
++    }
++}
++
+ static bool self_check(Dev* d, std::string& err);
+ 
+ static Dev* get_dev(int ordinal, std::string& err)
+@@ -267,6 +325,7 @@
+     cu.MemFree(o);
+     if (r != 0) { err = cu_err("layout kernel", r); cu.CtxDestroy(d->ctx); delete d; return nullptr; }
+     if (!self_check(d, err)) { cu.CtxDestroy(d->ctx); delete d; return nullptr; }
++    report_map(d);
+     d->refs = 1;
+     g_devs[ordinal] = d;
+     return d;
+@@ -509,8 +568,6 @@
+     uint32_t* state = c->pinned ? static_cast<uint32_t*>(c->pinned) : legacy_state;
+     for (int i = 0; i < 8; i++) state[i] = b3.cv2[i];
+     for (int i = 0; i < 3; i++) state[8 + i] = b3.tail[i];
+-    const unsigned RB = d->mode == 1 ? 9 : 8, TH = d->mode == 1 ? 640 : 512;
+-    const unsigned NBUCKETS = 1u << (20 - RB), NRESTS = 1u << RB;
+     // Preserve stage order within each instance, but do not synchronize all
+     // streams in this context on every nonce through the legacy default stream.
+     if (r != 0) { c->err = cu_err("solve context", r); return -2; }
+@@ -520,9 +577,7 @@
+         r = cu.MemcpyHtoD(c->eq + d->layout[1], state, sizeof legacy_state);
+     if (r == 0) r = cu.MemsetD32Async(c->eq + d->layout[2], 0, (size_t)(d->layout[3] / 4), c->st);
+     void* args[] = { &c->eq };
+-    struct L { int k; unsigned g, b; } plan[10] = {
+-        { 0, (1u << 20) / 128, 128 }, { 1, 4096, 512 }, { 2, NBUCKETS, TH }, { 3, NBUCKETS, TH }, { 4, NBUCKETS, TH },
+-        { 5, NBUCKETS, TH }, { 6, NBUCKETS, NRESTS }, { 7, NBUCKETS, NRESTS }, { 8, NBUCKETS, NRESTS }, { 9, 4096, 128 } };
++    const Dispatch* plan = solver_plan(d->mode);
+     for (int i = 0; i < 10 && r == 0; i++)
+         r = cu.LaunchKernel(d->f[plan[i].k], plan[i].g, 1, 1, plan[i].b, 1, 1, 0, c->st, args, nullptr);
+     if (r == 0) r = cu.MemcpyDtoHAsync(c->output(), c->eq + d->layout[4], (size_t)d->layout[5], c->st);

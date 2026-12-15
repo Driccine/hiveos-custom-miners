@@ -1,0 +1,130 @@
+--- a/gpu/tg_engine.cpp
++++ b/gpu/tg_engine.cpp
+@@ -44,6 +44,7 @@
+ typedef unsigned long long CUdeviceptr;
+ enum { ATTR_SM_COUNT = 16, ATTR_CC_MAJOR = 75, ATTR_CC_MINOR = 76 };
+ enum { CU_CTX_SCHED_AUTO = 0, CU_CTX_SCHED_SPIN = 1, CU_CTX_SCHED_YIELD = 2, CU_CTX_SCHED_BLOCKING_SYNC = 4 };
++enum { CU_STREAM_NON_BLOCKING = 1 };
+ enum { CU_JIT_ERROR_LOG_BUFFER = 5, CU_JIT_ERROR_LOG_BUFFER_SIZE_BYTES = 6 };
+ 
+ struct Cu {
+@@ -62,6 +63,8 @@
+     CUresult(CUAPI* ModuleUnload)(CUmodule);
+     CUresult(CUAPI* MemAlloc)(CUdeviceptr*, size_t);
+     CUresult(CUAPI* MemFree)(CUdeviceptr);
++    CUresult(CUAPI* MemHostAlloc)(void**, size_t, unsigned);
++    CUresult(CUAPI* MemFreeHost)(void*);
+     CUresult(CUAPI* MemGetInfo)(size_t*, size_t*);
+     CUresult(CUAPI* MemcpyHtoD)(CUdeviceptr, const void*, size_t);
+     CUresult(CUAPI* MemcpyDtoH)(void*, CUdeviceptr, size_t);
+@@ -109,6 +112,8 @@
+     SYM(ModuleUnload, "cuModuleUnload");
+     SYM(MemAlloc, "cuMemAlloc_v2");
+     SYM(MemFree, "cuMemFree_v2");
++    SYM(MemHostAlloc, "cuMemHostAlloc");
++    SYM(MemFreeHost, "cuMemFreeHost");
+     SYM(MemGetInfo, "cuMemGetInfo_v2");
+     SYM(MemcpyHtoD, "cuMemcpyHtoD_v2");
+     SYM(MemcpyDtoH, "cuMemcpyDtoH_v2");
+@@ -345,7 +350,14 @@
+     CUstream st = nullptr;
+     CUdeviceptr eq = 0;
+     std::string err;
+-    std::vector<uint32_t> host;   // srealcont copy
++    // Separate page-locked staging per solver instance; preserve legacy path if
++    // this allocation cannot be made (e.g. low host memory).
++    static constexpr size_t STATE_BYTES = 64;
++    void* pinned = nullptr;
++    std::vector<uint32_t> host;      // legacy srealcont copy
++    uint32_t* output() {
++        return pinned ? reinterpret_cast<uint32_t*>(static_cast<unsigned char*>(pinned) + STATE_BYTES) : host.data();
++    }
+ };
+ 
+ static bool duped(const uint32_t* prf)
+@@ -398,17 +410,30 @@
+     TgCtx* c = new TgCtx();
+     c->d = d;
+     CUresult r = cu.CtxSetCurrent(d->ctx);
+-    if (r == 0) r = cu.StreamCreate(&c->st, 0);
++    if (r == 0) {
++        // Experimental and opt-in so an existing rig can A/B the unchanged
++        // legacy path. The default does not allocate page-locked memory.
++        const char* enable = getenv("TCASH_CUDA_PINNED");
++        if (enable && strcmp(enable, "1") == 0) {
++            void* host = nullptr;
++            if (cu.MemHostAlloc(&host, TgCtx::STATE_BYTES + (size_t)d->layout[5], 0) == 0)
++                c->pinned = host;
++            fprintf(stderr, "GPU %d: CUDA transfer mode %s\n", device,
++                    c->pinned ? "pinned/nonblocking (experimental)" : "legacy (pinned allocation failed)");
++        }
++        r = cu.StreamCreate(&c->st, c->pinned ? CU_STREAM_NON_BLOCKING : 0);
++    }
+     if (r == 0) r = cu.MemAlloc(&c->eq, (size_t)d->layout[0]);
+     if (r != 0) {
+         g_last_error = cu_err("solver memory", r) + " (" + std::to_string(d->layout[0] >> 20) + " MB per instance)";
+         if (c->eq) cu.MemFree(c->eq);
+         if (c->st) cu.StreamDestroy(c->st);
++        if (c->pinned) cu.MemFreeHost(c->pinned);
+         put_dev(d);
+         delete c;
+         return nullptr;
+     }
+-    c->host.resize((size_t)(d->layout[5] / 4) + 1);
++    if (!c->pinned) c->host.resize((size_t)(d->layout[5] / 4) + 1);
+     return c;
+ }
+ 
+@@ -417,8 +442,10 @@
+     TgCtx* c = (TgCtx*)ctx;
+     if (!c) return;
+     cu.CtxSetCurrent(c->d->ctx);
++    if (c->st && c->pinned) cu.StreamSynchronize(c->st);
+     if (c->eq) cu.MemFree(c->eq);
+     if (c->st) cu.StreamDestroy(c->st);
++    if (c->pinned) cu.MemFreeHost(c->pinned);
+     put_dev(c->d);
+     delete c;
+ }
+@@ -478,13 +505,19 @@
+     CUresult r = cu.CtxSetCurrent(d->ctx);
+     tcash_eh_blake3_ctx b3;
+     tcash_eh_blake3_init(&b3, header108, nonce32);
+-    uint32_t state[11];
++    uint32_t legacy_state[11];
++    uint32_t* state = c->pinned ? static_cast<uint32_t*>(c->pinned) : legacy_state;
+     for (int i = 0; i < 8; i++) state[i] = b3.cv2[i];
+     for (int i = 0; i < 3; i++) state[8 + i] = b3.tail[i];
+     const unsigned RB = d->mode == 1 ? 9 : 8, TH = d->mode == 1 ? 640 : 512;
+     const unsigned NBUCKETS = 1u << (20 - RB), NRESTS = 1u << RB;
+-    // the 11 state words go into blake_h32 (a blocking copy from this stack buffer, then the stream runs)
+-    if (r == 0) r = cu.MemcpyHtoD(c->eq + d->layout[1], state, sizeof state);
++    // Preserve stage order within each instance, but do not synchronize all
++    // streams in this context on every nonce through the legacy default stream.
++    if (r != 0) { c->err = cu_err("solve context", r); return -2; }
++    if (c->pinned)
++        r = cu.MemcpyHtoDAsync(c->eq + d->layout[1], state, sizeof legacy_state, c->st);
++    else
++        r = cu.MemcpyHtoD(c->eq + d->layout[1], state, sizeof legacy_state);
+     if (r == 0) r = cu.MemsetD32Async(c->eq + d->layout[2], 0, (size_t)(d->layout[3] / 4), c->st);
+     void* args[] = { &c->eq };
+     struct L { int k; unsigned g, b; } plan[10] = {
+@@ -492,10 +525,15 @@
+         { 5, NBUCKETS, TH }, { 6, NBUCKETS, NRESTS }, { 7, NBUCKETS, NRESTS }, { 8, NBUCKETS, NRESTS }, { 9, 4096, 128 } };
+     for (int i = 0; i < 10 && r == 0; i++)
+         r = cu.LaunchKernel(d->f[plan[i].k], plan[i].g, 1, 1, plan[i].b, 1, 1, 0, c->st, args, nullptr);
+-    if (r == 0) r = cu.MemcpyDtoHAsync(c->host.data(), c->eq + d->layout[4], (size_t)d->layout[5], c->st);
+-    if (r == 0) r = cu.StreamSynchronize(c->st);
++    if (r == 0) r = cu.MemcpyDtoHAsync(c->output(), c->eq + d->layout[4], (size_t)d->layout[5], c->st);
++    // Drain queued work even if a later launch failed, before reusing or
++    // destroying pinned storage. Retain the first error for diagnosis.
++    if (r == 0 || c->pinned) {
++        CUresult sync = cu.StreamSynchronize(c->st);
++        if (r == 0) r = sync;
++    }
+     if (r != 0) { c->err = cu_err("solve", r); return -2; }
+-    const uint32_t* sc = c->host.data();
++    const uint32_t* sc = c->output();
+     uint32_t n = sc[9 * 512];
+     int k = 0;
+     for (uint32_t s = 0; s < n && s < 9 && k < TG_MAX_SOLS; s++) {

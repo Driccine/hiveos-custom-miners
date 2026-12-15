@@ -1,0 +1,75 @@
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -62,7 +62,7 @@
+ #include "http_rpc.h"
+ #include "../gpu/tg_api.h"
+ 
+-#define TCASHMINER_VERSION "1.1.0"
++#define TCASHMINER_VERSION "1.1.0_hive.1"
+ 
+ using Clock = std::chrono::steady_clock;
+ 
+@@ -192,6 +192,8 @@
+     std::string solo;               // http://host:port of a TCASH node (solo mining)
+     std::string rpcauth;            // user:pass for the node RPC (empty = none)
+     int instances = 0;              // solver instances per GPU (0 = automatic: measured once, cached)
++    int cuda_map = -1;             // report kernel occupancy once per GPU
++    int cuda_pinned = -1;          // -1 preserves external env; 0/1 explicit
+     std::string sched = "auto";     // CUDA host scheduling: auto (measured) | spin | yield | blocking
+     std::string status_file;        // JSON status written every stats period (HiveOS h-stats.sh)
+     std::vector<int> gpus;          // empty = all
+@@ -238,6 +240,14 @@
+     else if (k == "rpcauth") c.rpcauth = val;
+     else if (k == "instances") c.instances = atoi(val.c_str());
+     else if (k == "sched") c.sched = val;
++    else if (k == "cuda_map" || k == "cuda-map") {
++        if (val != "0" && val != "1") return false;
++        c.cuda_map = val == "1" ? 1 : 0;
++    }
++    else if (k == "cuda_pinned" || k == "cuda-pinned") {
++        if (val != "0" && val != "1") return false;
++        c.cuda_pinned = val == "1" ? 1 : 0;
++    }
+     else if (k == "status-file" || k == "status_file") c.status_file = val;
+     else if (k == "stats") c.stats = atoi(val.c_str());
+     else if (k == "log") c.logfile = val;
+@@ -1288,7 +1298,7 @@
+             printf("TCashMiner %s - TCASH (TCSH) Equihash 200,9 BLAKE3 GPU miner, no dev fee\n"
+                    "  tcashminer [--config file] [--args-file file] [-o url] [-u address.rig] [-p x] [--gpus 0,1|all]\n"
+                    "             [--solo http://host:port] [--rpcauth user:pass] [--instances N] [--sched auto|spin|yield|blocking]\n"
+-                   "             [--cafile f] [--stats s] [--log file] [--status-file f] [--test] [--bench [s]]\n",
++                   "             [--cuda-pinned 0|1] [--cuda-map 0|1] [--cafile f] [--stats s] [--log file] [--status-file f] [--test] [--bench [s]]\n",
+                    TCASHMINER_VERSION);
+             return 0;
+         }
+@@ -1299,6 +1309,20 @@
+         fprintf(stderr, "unknown argument %s (see --help)\n", a.c_str());
+         return 2;
+     }
++    if (cfg.cuda_map >= 0) {
++#ifdef _WIN32
++        _putenv_s("TCASH_CUDA_MAP", cfg.cuda_map ? "1" : "0");
++#else
++        setenv("TCASH_CUDA_MAP", cfg.cuda_map ? "1" : "0", 1);
++#endif
++    }
++    if (cfg.cuda_pinned >= 0) {
++#ifdef _WIN32
++        _putenv_s("TCASH_CUDA_PINNED", cfg.cuda_pinned ? "1" : "0");
++#else
++        setenv("TCASH_CUDA_PINNED", cfg.cuda_pinned ? "1" : "0", 1);
++#endif
++    }
+     if (!cli_pools.empty()) cfg.pools = cli_pools;
+     // a pool URL http://host:port is a node: solo mining (handy for HiveOS flight sheets)
+     if (cfg.solo.empty() && !cfg.pools.empty() && cfg.pools[0].compare(0, 7, "http://") == 0) { cfg.solo = cfg.pools[0]; cfg.pools.clear(); }
+--- a/pkg/hiveos/h-config.sh
++++ b/pkg/hiveos/h-config.sh
+@@ -25,6 +25,6 @@
+   echo "# from the flight sheet (later lines win)"
+   printf '%s\n' "$CUSTOM_USER_CONFIG" | tr ';' '\n' \
+     | sed -e 's/^[[:space:]]*--\([a-z_-]*\)[[:space:]]\+/\1=/' -e 's/^[[:space:]]*//' \
+-    | grep -E '^(gpus|devices|instances|sched|solo|rpcauth|stats|cafile|pool|url)[[:space:]]*=' || true
++    | grep -E '^(gpus|devices|instances|sched|cuda_pinned|cuda-pinned|cuda_map|cuda-map|solo|rpcauth|stats|cafile|pool|url)[[:space:]]*=' || true
+ } > "$CUSTOM_CONFIG_FILENAME.tmp" && mv -f "$CUSTOM_CONFIG_FILENAME.tmp" "$CUSTOM_CONFIG_FILENAME"
+ true

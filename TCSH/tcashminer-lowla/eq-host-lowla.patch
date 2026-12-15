@@ -1,0 +1,84 @@
+--- a/src/eq_host.cpp
++++ b/src/eq_host.cpp
+@@ -24,27 +24,42 @@
+ 
+ void eq_compress(const uint32_t idx[EQ_SOL_INDICES], uint8_t sol[EQ_SOL_BYTES])
+ {
+-    memset(sol, 0, EQ_SOL_BYTES);
+-    size_t bit = 0;
+-    for (int i = 0; i < EQ_SOL_INDICES; i++)
+-        for (int b = EQ_INDEX_BITS - 1; b >= 0; b--, bit++)
+-            if ((idx[i] >> b) & 1) sol[bit >> 3] |= (uint8_t)(0x80u >> (bit & 7));
++    static_assert(EQ_SOL_INDICES * EQ_INDEX_BITS == EQ_SOL_BYTES * 8, "No padding");
++    uint32_t acc = 0;
++    unsigned bits = 0;
++    size_t pos = 0;
++    for (int i = 0; i < EQ_SOL_INDICES; i++) {
++        acc = (acc << EQ_INDEX_BITS) | (idx[i] & ((1u << EQ_INDEX_BITS) - 1));
++        bits += EQ_INDEX_BITS;
++        while (bits >= 8) {
++            bits -= 8;
++            sol[pos++] = (uint8_t)(acc >> bits);
++        }
++        acc &= (1u << bits) - 1;
++    }
+ }
+ 
+ void eq_expand(const uint8_t sol[EQ_SOL_BYTES], uint32_t idx[EQ_SOL_INDICES])
+ {
+-    size_t bit = 0;
++    uint32_t acc = 0;
++    unsigned bits = 0;
++    size_t pos = 0;
+     for (int i = 0; i < EQ_SOL_INDICES; i++) {
+-        uint32_t v = 0;
+-        for (int b = 0; b < EQ_INDEX_BITS; b++, bit++) v = (v << 1) | ((sol[bit >> 3] >> (7 - (bit & 7))) & 1);
+-        idx[i] = v;
++        while (bits < EQ_INDEX_BITS) {
++            acc = (acc << 8) | sol[pos++];
++            bits += 8;
++        }
++        bits -= EQ_INDEX_BITS;
++        idx[i] = (acc >> bits) & ((1u << EQ_INDEX_BITS) - 1);
++        acc &= (1u << bits) - 1;
+     }
+ }
+ 
+ bool eq_distinct(const uint32_t idx[EQ_SOL_INDICES])
+ {
+-    std::vector<uint32_t> s(idx, idx + EQ_SOL_INDICES);
+-    std::sort(s.begin(), s.end());
++    uint32_t s[EQ_SOL_INDICES];
++    std::copy(idx, idx + EQ_SOL_INDICES, s);
++    std::sort(s, s + EQ_SOL_INDICES);
+     for (int i = 1; i < EQ_SOL_INDICES; i++)
+         if (s[i] == s[i - 1]) return false;
+     return true;
+@@ -67,11 +82,11 @@
+ // 200-bit entry -> 10 big-endian digits of 20 bits
+ static void digits_of(const uint8_t e[EQ_ENTRY_BYTES], uint32_t d[EQ_K + 1])
+ {
+-    for (int j = 0; j < EQ_K + 1; j++) {
+-        uint32_t v = 0;
+-        int bit = j * EQ_DIGIT_BITS;
+-        for (int b = 0; b < EQ_DIGIT_BITS; b++, bit++) v = (v << 1) | ((e[bit >> 3] >> (7 - (bit & 7))) & 1);
+-        d[j] = v;
++    static_assert(EQ_DIGIT_BITS == 20 && EQ_K == 9, "Equihash 200,9 only");
++    // Two 20-bit big-endian digits in each group of five bytes.
++    for (int j = 0; j < 5; j++, e += 5) {
++        d[j * 2] = ((uint32_t)e[0] << 12) | ((uint32_t)e[1] << 4) | (e[2] >> 4);
++        d[j * 2 + 1] = ((uint32_t)(e[2] & 15u) << 16) | ((uint32_t)e[3] << 8) | e[4];
+     }
+ }
+ 
+@@ -83,8 +98,8 @@
+     if (!eq_distinct(idx)) return fail("repeated index");
+     tcash_eh_blake3_ctx c;
+     tcash_eh_blake3_init(&c, header, header + 108);
+-    std::vector<uint32_t> X((size_t)EQ_SOL_INDICES * (EQ_K + 1));
+-    std::vector<uint32_t> first(EQ_SOL_INDICES);
++    uint32_t X[(size_t)EQ_SOL_INDICES * (EQ_K + 1)];
++    uint32_t first[EQ_SOL_INDICES];
+     for (int i = 0; i < EQ_SOL_INDICES; i++) {
+         uint8_t h[50];
+         tcash_eh_blake3_call(&c, idx[i] / 2, h);
