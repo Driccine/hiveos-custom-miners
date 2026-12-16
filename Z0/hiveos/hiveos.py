@@ -10,7 +10,7 @@ import tempfile
 import time
 import subprocess
 
-VERSION = "1.0.0_hive.3"
+VERSION = "1.0.0_hive.4"
 POOL = "https://pool.z0.network"
 DIR = Path(__file__).resolve().parent
 BECH = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
@@ -181,7 +181,20 @@ def check(path):
         sys.exit(1)
 
 
+def tune_runtime():
+    # Keep one GPU worker per card. Limit only the asynchronous network runtime
+    # on small rigs; never restrict GPU threads or change their scheduling policy.
+    cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
+    if cpus <= 4:
+        os.environ["TOKIO_WORKER_THREADS"] = "1"
+    os.environ["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
+    os.environ["WGPU_BACKEND"] = "vulkan"
+    os.environ["RUST_LOG_STYLE"] = "never"
+    os.environ["RUST_LOG"] = "info,cuda_engine=warn,gpu_engine=warn"
+
+
 def run(path):
+    tune_runtime()
     args = config_args(path)
     os.environ.pop("Z0_ADDRESS", None)
     os.environ.pop("Z0_POOL_TOKEN", None)
