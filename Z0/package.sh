@@ -9,10 +9,10 @@ pkg="$tmp/z0-miner"
 mkdir -p "$pkg" "$out" "$tmp/check"
 (cd "$build" && sha256sum --check build.sha256)
 cp "$build"/{LICENSE,NOTICE,BUILD.txt} "$pkg/"
-cp "$here"/hiveos/{h-manifest.conf,h-config.sh,h-run.sh,h-stats.sh,h-check.sh,hiveos.py} "$pkg/"
+cp "$here"/hiveos/{h-manifest.conf,h-config.sh,h-run.sh,h-stats.sh,h-check.sh,hiveos.py,mineros-run.py} "$pkg/"
 cp "$here/README.md" "$pkg/"
 install -m 755 "$build/z0-miner" "$pkg/z0-miner"
-chmod 755 "$pkg"/*.sh
+chmod 755 "$pkg"/*.sh "$pkg/mineros-run.py"
 for f in "$pkg"/*.sh; do bash -n "$f"; done
 source "$pkg/h-manifest.conf"
 asset="$CUSTOM_NAME-$CUSTOM_VERSION.tar.gz"
@@ -29,6 +29,7 @@ for option in --account --pool-site --pool --pool-cert-sha256 --engine; do
     grep -Fq -- "$option " "$tmp/help"
 done
 python3 -B "$here/tests/smoke.py" "$check"
+python3 -B "$here/tests/mineros_smoke.py" "$check"
 cp "$build/z0-source.tar.gz" "$out/z0-miner-$CUSTOM_VERSION-source.tar.gz"
 cp "$build/BUILD.txt" "$here/Flight-Sheet-Z0.json" "$out/"
 (cd "$out" && sha256sum "$asset" "z0-miner-$CUSTOM_VERSION-source.tar.gz" BUILD.txt Flight-Sheet-Z0.json | tee SHA256SUMS)

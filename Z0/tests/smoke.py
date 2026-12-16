@@ -22,7 +22,7 @@ assert cfg["install_url"].split("/")[-1] == "z0-miner-" + h.VERSION + ".tar.gz"
 assert cfg["miner"] == "z0-miner" and cfg["algo"] == "qpow"
 assert cfg["url"] == h.POOL
 assert cfg["template"] == "%WAL%"
-assert cfg["user_config"] == "--engine cuda"
+assert cfg["user_config"] == "--engine cuda --gpu-throttle-ms 2"
 assert h.arguments(worker, "", "", "rig") == ["--account", worker + ".rig", "--pool-site", h.POOL, "--engine", "cuda"]
 assert h.arguments(worker, h.POOL, "--devices 0,2 --engine cuda", "rig")[-4:] == ["--devices","0,2","--engine","cuda"]
 for value in ["--engine cpu", "--engine auto", "--cpu-workers 2", "--account other", "--address z01",

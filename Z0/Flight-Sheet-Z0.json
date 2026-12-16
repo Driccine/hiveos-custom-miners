@@ -1,5 +1,5 @@
 {
-  "name": "Z0 - QPoW - NVIDIA CUDA",
+  "name": "Z0 - QPoW - NVIDIA CUDA - Low LA (test)",
   "isFavorite": false,
   "items": [
     {
@@ -17,8 +17,8 @@
         "pass": "x",
         "miner": "z0-miner",
         "template": "%WAL%",
-        "install_url": "https://github.com/Driccine/hiveos-custom-miners/releases/download/z0-v1.0.0-hive.3/z0-miner-1.0.0_hive.3.tar.gz",
-        "user_config": "--engine cuda"
+        "install_url": "https://github.com/Driccine/hiveos-custom-miners/releases/download/z0-v1.0.0-hive.4/z0-miner-1.0.0_hive.4.tar.gz",
+        "user_config": "--engine cuda --gpu-throttle-ms 2"
       },
       "pool_geo": []
     }
