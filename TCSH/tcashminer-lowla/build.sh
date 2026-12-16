@@ -2,7 +2,7 @@
 # Builds an experimental HiveOS package with the original v1.1.0 CUDA cubins.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-VERSION=1.1.0_hive.2
+VERSION=1.1.0_hive.3
 UPSTREAM=https://github.com/gacanga/TCashMiner/releases/download/v1.1.0
 OUT="$ROOT/dist"
 mkdir -p "$OUT"
@@ -33,6 +33,7 @@ patch -p1 < "$ROOT/cuda-map-observe.patch"
 patch -p1 < "$ROOT/integration.patch"
 cp src/eq_host.cpp src/eq_host.hive1.cpp
 patch -p1 < "$ROOT/host-batch-lowla.patch"
+patch -p1 < "$ROOT/grouped-host.patch"
 # Exact equivalence regression: every original symbol is renamed for linking.
 oldflags=()
 for symbol in entry call blake3_selftest compress expand distinct canonical validate sha256 block_hash; do
@@ -51,6 +52,8 @@ g++ -std=c++17 -O2 -pthread -I"$SRC" "$ROOT/test_cuda_stream.cpp" -ldl -o "$WORK
 "$WORK/test_cuda_stream"
 g++ -std=c++17 -O2 -pthread -I"$SRC" "$ROOT/test_cuda_map.cpp" -ldl -o "$WORK/test_cuda_map"
 "$WORK/test_cuda_map"
+g++ -std=c++17 -O2 -DTG_STATIC -DFM_NO_TLS -pthread -I"$SRC" "$ROOT/test_host_workers.cpp" src/eq_host.cpp src/tls_conn.cpp src/http_rpc.cpp -ldl -o "$WORK/test_host_workers"
+"$WORK/test_host_workers"
 rm src/eq_host.original.cpp src/eq_host.hive1.cpp
 # Portable binary, as upstream documentation specifies. Original GPU cubins stay byte-identical.
 "$ZIG" c++ -target x86_64-linux-gnu.2.17 -O2 -std=gnu++17 -DTG_STATIC -DFM_NO_TLS -Isrc -Igpu \
@@ -89,24 +92,26 @@ mkdir "$WORK/config-test"
 cp "$PKG/h-config.sh" "$PKG/h-manifest.conf" "$WORK/config-test/"
 sed -i "s|^CUSTOM_CONFIG_FILENAME=.*|CUSTOM_CONFIG_FILENAME=$WORK/config-test/config|" "$WORK/config-test/h-manifest.conf"
 CUSTOM_TEMPLATE='PUBLIC_WALLET.rig' CUSTOM_URL='pool.tcash.one:3334' CUSTOM_PASS=x \
- CUSTOM_USER_CONFIG=$'sched=blocking\ninstances=2\ncuda_pinned=1\ncuda_map=1' bash "$WORK/config-test/h-config.sh"
+ CUSTOM_USER_CONFIG=$'sched=blocking\ninstances=1\ncuda_pinned=1\ncuda_map=1\nhost_workers=1\npoll_us=700' bash "$WORK/config-test/h-config.sh"
 grep -Fx 'user=PUBLIC_WALLET.rig' "$WORK/config-test/config"
 grep -Fx 'sched=blocking' "$WORK/config-test/config"
-grep -Fx 'instances=2' "$WORK/config-test/config"
+grep -Fx 'instances=1' "$WORK/config-test/config"
 grep -Fx 'cuda_pinned=1' "$WORK/config-test/config"
 grep -Fx 'cuda_map=1' "$WORK/config-test/config"
+grep -Fx 'host_workers=1' "$WORK/config-test/config"
+grep -Fx 'poll_us=700' "$WORK/config-test/config"
 # Retain matching GPL source, licenses, and the complete reproducible build.
 mkdir -p "$PKG/rebuild/source" "$PKG/rebuild/patches"
 cp -R "$SRC/." "$PKG/rebuild/source/"
-cp "$ROOT/"*.patch "$ROOT/build.sh" "$ROOT/test_eq.cpp" "$ROOT/test_host_batch.cpp" "$ROOT/test_cuda_stream.cpp" "$ROOT/test_cuda_map.cpp" "$ROOT/README.md" "$ROOT/"Flight-Sheet*.json "$PKG/rebuild/patches/"
+cp "$ROOT/"*.patch "$ROOT/build.sh" "$ROOT/test_eq.cpp" "$ROOT/test_host_batch.cpp" "$ROOT/test_host_workers.cpp" "$ROOT/test_cuda_stream.cpp" "$ROOT/test_cuda_map.cpp" "$ROOT/README.md" "$ROOT/"Flight-Sheet*.json "$PKG/rebuild/patches/"
 cp "$ROOT/README.md" "$PKG/README-LOWLA.md"
 sha256sum "$PKG/tg_kernels.bin" "$PKG/tcashminer"
 test -z "$(find "$PKG" -type l -print -quit)"
 cd "$WORK"
 tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - tcashminer | gzip -n -9 > "$OUT/tcashminer-$VERSION.tar.gz"
 cp "$ROOT/Flight-Sheet-TCSH-Low-LA.json" "$OUT/"
-cp "$ROOT/Flight-Sheet-TCSH-Performance.json" "$ROOT/Flight-Sheet-TCSH-Legacy-Transfers.json" "$OUT/"
+cp "$ROOT/Flight-Sheet-TCSH-Performance.json" "$ROOT/Flight-Sheet-TCSH-Legacy-Transfers.json" "$ROOT/Flight-Sheet-TCSH-Balanced.json" "$OUT/"
 cd "$OUT"
-sha256sum "tcashminer-$VERSION.tar.gz" Flight-Sheet-TCSH-Low-LA.json Flight-Sheet-TCSH-Performance.json Flight-Sheet-TCSH-Legacy-Transfers.json > SHA256SUMS
+sha256sum "tcashminer-$VERSION.tar.gz" Flight-Sheet-TCSH-Low-LA.json Flight-Sheet-TCSH-Balanced.json Flight-Sheet-TCSH-Performance.json Flight-Sheet-TCSH-Legacy-Transfers.json > SHA256SUMS
 sha256sum -c SHA256SUMS
 tar -tzf "tcashminer-$VERSION.tar.gz" | grep -Fx 'tcashminer/tg_kernels.bin'

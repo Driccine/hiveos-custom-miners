@@ -1,5 +1,5 @@
 {
-  "name": "TCSH - TCashMiner 1.1.0_hive.2 - Performance (2 instances)",
+  "name": "TCSH - TCashMiner 1.1.0_hive.3 - Performance / 2 instances per GPU",
   "isFavorite": false,
   "items": [
     {
@@ -17,8 +17,8 @@
         "pass": "x",
         "miner": "tcashminer",
         "template": "%WAL%.%WORKER_NAME%",
-        "install_url": "https://github.com/Driccine/hiveos-custom-miners/releases/download/tcashminer-v1.1.0-hive.2/tcashminer-1.1.0_hive.2.tar.gz",
-        "user_config": "sched=blocking\ninstances=2\ncuda_pinned=1\ncuda_map=0"
+        "install_url": "https://github.com/Driccine/hiveos-custom-miners/releases/download/tcashminer-v1.1.0-hive.3/tcashminer-1.1.0_hive.3.tar.gz",
+        "user_config": "sched=blocking\ninstances=2\ncuda_pinned=1\ncuda_map=0\nhost_workers=0\npoll_us=700"
       },
       "pool_geo": []
     }

@@ -25,7 +25,7 @@ jobs:
           retention-days: 7
   publish:
     needs: verify
-    if: github.event_name == 'push' && github.ref == 'refs/heads/tcashminer-lowla-1.1.0' && contains(github.event.head_commit.message, '[release tcashminer-v1.1.0-hive.2]')
+    if: github.event_name == 'push' && github.ref == 'refs/heads/tcashminer-lowla-1.1.0' && contains(github.event.head_commit.message, '[release tcashminer-v1.1.0-hive.3]')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -42,12 +42,12 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          tag=tcashminer-v1.1.0-hive.2
+          tag=tcashminer-v1.1.0-hive.3
           sha256sum -c SHA256SUMS
-          gh release create "$tag" tcashminer-1.1.0_hive.2.tar.gz Flight-Sheet-TCSH-Low-LA.json Flight-Sheet-TCSH-Performance.json Flight-Sheet-TCSH-Legacy-Transfers.json SHA256SUMS \
+          gh release create "$tag" tcashminer-1.1.0_hive.3.tar.gz Flight-Sheet-TCSH-Low-LA.json Flight-Sheet-TCSH-Balanced.json Flight-Sheet-TCSH-Performance.json Flight-Sheet-TCSH-Legacy-Transfers.json SHA256SUMS \
             --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title 'TCSH • TCashMiner 1.1.0_hive.2 • experimental Low LA' \
-            --notes 'Experimental; SSE2 four-way host validation, exact duplicate checking and pinned streams enabled in the Low-LA profile. Offline CPU proofs and mocked CUDA tests; no GPU/LA benchmark. Start on one rig with sched=blocking, instances=1, cuda_pinned=1. Legacy-transfers profile reverts pinned allocation; Performance profile uses two instances. Upstream gacanga/TCashMiner 1.1.0, GPL source and licenses included. No pool, wallet, overclock or driver change.'
+            --title 'TCSH • TCashMiner 1.1.0_hive.3 • experimental Low LA' \
+            --notes 'Experimental. Low-LA uses one host worker to multiplex independent pinned CUDA streams, one solver per GPU, and sleeping completion polling. Balanced uses two host workers. Dedicated fallback if pinned/query unavailable. Full proof validation remains, CUDA kernels unchanged. Offline CPU proofs and simulated CUDA/grouped scheduler tests; no real GPU or LA benchmark. Start on one two-core rig and compare LA, Sol/s and accepted shares. Upstream gacanga/TCashMiner 1.1.0, GPL source and licenses included. No pool, wallet, overclock or driver change.'
           mkdir check
           gh release download "$tag" --dir check
           cmp SHA256SUMS check/SHA256SUMS

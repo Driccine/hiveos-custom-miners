@@ -1,0 +1,544 @@
+--- a/gpu/tg_api.h
++++ b/gpu/tg_api.h
+@@ -51,6 +51,11 @@
+ TG_API int         tg_sched(void* ctx);                         // scheduling of this instance's context
+ TG_API const char* tg_image(void* ctx);                         // kernel image chosen for the GPU
+ TG_API int         tg_mode(void* ctx);                          // solver mode (1 = RB 9, 2 = RB 8 for sm_50)
++// Optional asynchronous interface for multiplexed host workers. Each context
++// permits only one in-flight nonce and must remain owned by the same host worker.
++TG_API int         tg_async_ready(void* ctx);
++TG_API int         tg_submit(void* ctx, const uint8_t header108[108], const uint8_t nonce32[32]);
++TG_API int         tg_poll(void* ctx, uint32_t* sols, int* nsols, double* ms); // 0 ready, 1 pending, <0 error
+ TG_API int         tg_device_info(int device, char* name, int name_len, int* cc, int* sms, uint64_t* mem);
+ TG_API int         tg_device_bus(int device, char* bus, int len);   // "0000:04:00.0"
+ TG_API uint64_t    tg_memory_needed(int cc);                     // solver memory per instance (bytes, upper bound)
+--- a/gpu/tg_engine.cpp
++++ b/gpu/tg_engine.cpp
+@@ -82,6 +82,7 @@
+ };
+ static Cu cu;
+ // Optional CUDA introspection, not needed by the mining path.
++static CUresult(CUAPI* stream_query)(CUstream) = nullptr;
+ static CUresult(CUAPI* func_attr)(int*, int, CUfunction) = nullptr;
+ static CUresult(CUAPI* active_blocks)(int*, CUfunction, int, size_t) = nullptr;
+ static bool g_cu_ok = false;
+@@ -132,9 +133,11 @@
+     SYM(GetErrorString, "cuGetErrorString");
+ #undef SYM
+ #ifdef _WIN32
++    stream_query = (decltype(stream_query))(void*)GetProcAddress(h, "cuStreamQuery");
+     func_attr = (decltype(func_attr))(void*)GetProcAddress(h, "cuFuncGetAttribute");
+     active_blocks = (decltype(active_blocks))(void*)GetProcAddress(h, "cuOccupancyMaxActiveBlocksPerMultiprocessor");
+ #else
++    stream_query = (decltype(stream_query))dlsym(h, "cuStreamQuery");
+     func_attr = (decltype(func_attr))dlsym(h, "cuFuncGetAttribute");
+     active_blocks = (decltype(active_blocks))dlsym(h, "cuOccupancyMaxActiveBlocksPerMultiprocessor");
+ #endif
+@@ -414,6 +417,8 @@
+     // this allocation cannot be made (e.g. low host memory).
+     static constexpr size_t STATE_BYTES = 64;
+     void* pinned = nullptr;
++    bool in_flight = false;
++    std::chrono::steady_clock::time_point submitted_at;
+     std::vector<uint32_t> host;      // legacy srealcont copy
+     uint32_t* output() {
+         return pinned ? reinterpret_cast<uint32_t*>(static_cast<unsigned char*>(pinned) + STATE_BYTES) : host.data();
+@@ -490,6 +495,13 @@
+         return nullptr;
+     }
+     if (!c->pinned) c->host.resize((size_t)(d->layout[5] / 4) + 1);
++    // Each operation explicitly binds its context. Unbind on initialization
++    // so a worker creating several GPUs does not accumulate a context stack.
++    if ((r=cu.CtxSetCurrent(nullptr)) != 0) {
++        g_last_error=cu_err("detach initial context",r);
++        tg_destroy(c);
++        return nullptr;
++    }
+     return c;
+ }
+ 
+@@ -498,7 +510,7 @@
+     TgCtx* c = (TgCtx*)ctx;
+     if (!c) return;
+     cu.CtxSetCurrent(c->d->ctx);
+-    if (c->st && c->pinned) cu.StreamSynchronize(c->st);
++    if (c->st && (c->pinned || c->in_flight)) cu.StreamSynchronize(c->st);
+     if (c->eq) cu.MemFree(c->eq);
+     if (c->st) cu.StreamDestroy(c->st);
+     if (c->pinned) cu.MemFreeHost(c->pinned);
+@@ -552,12 +564,12 @@
+     return 0;
+ }
+ 
+-TG_API int tg_solve(void* ctx, const uint8_t header108[108], const uint8_t nonce32[32], uint32_t* sols, int* nsols, double* ms)
++static int begin_solve(TgCtx* c, const uint8_t header108[108], const uint8_t nonce32[32])
+ {
+-    TgCtx* c = (TgCtx*)ctx;
+     if (!c) return -1;
++    if (c->in_flight) { c->err = "solve already in flight"; return -2; }
+     Dev* d = c->d;
+-    auto t0 = std::chrono::steady_clock::now();
++    c->submitted_at = std::chrono::steady_clock::now();
+     CUresult r = cu.CtxSetCurrent(d->ctx);
+     tcash_eh_blake3_ctx b3;
+     tcash_eh_blake3_init(&b3, header108, nonce32);
+@@ -578,13 +590,19 @@
+     for (int i = 0; i < 10 && r == 0; i++)
+         r = cu.LaunchKernel(d->f[plan[i].k], plan[i].g, 1, 1, plan[i].b, 1, 1, 0, c->st, args, nullptr);
+     if (r == 0) r = cu.MemcpyDtoHAsync(c->output(), c->eq + d->layout[4], (size_t)d->layout[5], c->st);
+-    // Drain queued work even if a later launch failed, before reusing or
+-    // destroying pinned storage. Retain the first error for diagnosis.
+-    if (r == 0 || c->pinned) {
+-        CUresult sync = cu.StreamSynchronize(c->st);
+-        if (r == 0) r = sync;
++    if (r != 0) {
++        // Drain work already enqueued before any buffer can be reused or freed.
++        c->in_flight = true;
++        if (cu.StreamSynchronize(c->st) == 0) c->in_flight = false;
++        c->err = cu_err("solve", r);
++        return -2;
+     }
+-    if (r != 0) { c->err = cu_err("solve", r); return -2; }
++    c->in_flight = true;
++    return 0;
++}
++
++static int collect_solve(TgCtx* c, uint32_t* sols, int* nsols, double* ms)
++{
+     const uint32_t* sc = c->output();
+     uint32_t n = sc[9 * 512];
+     int k = 0;
+@@ -598,8 +616,38 @@
+         k++;
+     }
+     if (nsols) *nsols = k;
+-    if (ms) *ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
++    if (ms) *ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c->submitted_at).count();
++    c->in_flight = false;
+     return 0;
+ }
+ 
++TG_API int tg_async_ready(void* ctx) {
++    auto* c = static_cast<TgCtx*>(ctx);
++    return c && c->pinned && stream_query;
++}
++TG_API int tg_submit(void* ctx, const uint8_t header108[108], const uint8_t nonce32[32]) {
++    if (!tg_async_ready(ctx)) return -1;
++    return begin_solve(static_cast<TgCtx*>(ctx), header108, nonce32);
++}
++TG_API int tg_poll(void* ctx, uint32_t* sols, int* nsols, double* ms) {
++    auto* c = static_cast<TgCtx*>(ctx);
++    if (!c || !c->in_flight || !stream_query) return -1;
++    CUresult r = cu.CtxSetCurrent(c->d->ctx);
++    if (r != 0) { c->err = cu_err("poll context", r); return -2; }
++    r = stream_query(c->st);
++    if (r == 600 /* CUDA_ERROR_NOT_READY */) return 1;
++    if (r != 0) { c->err = cu_err("poll", r); return -2; }
++    return collect_solve(c, sols, nsols, ms);
++}
++
++TG_API int tg_solve(void* ctx, const uint8_t header108[108], const uint8_t nonce32[32], uint32_t* sols, int* nsols, double* ms)
++{
++    auto* c = static_cast<TgCtx*>(ctx);
++    int rc = begin_solve(c, header108, nonce32);
++    if (rc) return rc;
++    CUresult r = cu.StreamSynchronize(c->st);
++    if (r != 0) { c->err = cu_err("solve", r); return -2; }
++    return collect_solve(c, sols, nsols, ms);
++}
++
+ } // extern "C"
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -62,7 +62,7 @@
+ #include "http_rpc.h"
+ #include "../gpu/tg_api.h"
+ 
+-#define TCASHMINER_VERSION "1.1.0_hive.2"
++#define TCASHMINER_VERSION "1.1.0_hive.3"
+ 
+ using Clock = std::chrono::steady_clock;
+ 
+@@ -193,6 +193,8 @@
+     std::string rpcauth;            // user:pass for the node RPC (empty = none)
+     int instances = 0;              // solver instances per GPU (0 = automatic: measured once, cached)
+     int cuda_map = -1;             // report kernel occupancy once per GPU
++    int host_workers = 0;          // 0 = dedicated blocking thread per solver; otherwise multiplex
++    int poll_us = 700;             // idle poll interval, microseconds
+     int cuda_pinned = -1;          // -1 preserves external env; 0/1 explicit
+     std::string sched = "auto";     // CUDA host scheduling: auto (measured) | spin | yield | blocking
+     std::string status_file;        // JSON status written every stats period (HiveOS h-stats.sh)
+@@ -240,6 +242,13 @@
+     else if (k == "rpcauth") c.rpcauth = val;
+     else if (k == "instances") c.instances = atoi(val.c_str());
+     else if (k == "sched") c.sched = val;
++    else if (k == "host_workers" || k == "host-workers" || k == "poll_us" || k == "poll-us") {
++        const bool workers = k == "host_workers" || k == "host-workers";
++        if (val.empty() || val.size() > 5 || val.find_first_not_of("0123456789") != std::string::npos) return false;
++        int n = atoi(val.c_str());
++        if (workers ? (n < 0 || n > 64) : (n < 100 || n > 20000)) return false;
++        if (workers) c.host_workers = n; else c.poll_us = n;
++    }
+     else if (k == "cuda_map" || k == "cuda-map") {
+         if (val != "0" && val != "1") return false;
+         c.cuda_map = val == "1" ? 1 : 0;
+@@ -386,16 +395,15 @@
+ // ---------------------------------------------------------------------------
+ // GPU worker
+ // ---------------------------------------------------------------------------
+-static void gpu_worker(const Config& cfg, int idx, int dev)
++static void* init_solver(int idx, int dev)
+ {
+-    (void)cfg;
+     GpuStat& st = *g_stats[idx];
+     void* g = tg_create(dev);
+     if (!g) {
+         LOG("GPU %d: init failed: %s", dev, tg_last_error(nullptr));
+         g_gpu_failed = dev + 1;
+         g_running = false;
+-        return;
++        return nullptr;
+     }
+     st.name = tg_name(g);
+     st.beat_ms = now_ms();
+@@ -408,96 +416,217 @@
+     LOG("GPU %d: %s, sm_%d, %d SMs, %.0f MB (solver uses %.0f MB), %s, BLAKE3 self-check passed", dev, st.name.c_str(), tg_compute_capability(g),
+         tg_sm_count(g), tg_memory(g) / 1048576.0, tg_memory_used(g) / 1048576.0, tg_layout());
+ #endif
++    return g;
++}
+ 
++static uint32_t nonce_session(int idx, int dev)
++{
+     std::mt19937_64 rng((uint64_t)Clock::now().time_since_epoch().count() ^ ((uint64_t)dev << 40) ^ ((uint64_t)idx << 52));
+-    const uint32_t session = (uint32_t)rng();
++    return (uint32_t)rng();
++}
++
++static std::shared_ptr<const PoolJob> current_job()
++{
++    std::lock_guard<std::mutex> lk(g_mtx);
++    return g_paused ? nullptr : g_job;
++}
++
++static void prepare_nonce(const std::shared_ptr<const PoolJob>& job, int idx, uint32_t session,
++                          uint64_t& counter, uint8_t header[EQ_HEADER_BYTES])
++{
++    // nonce = extranonce1 || nonce2; nonce2 = gpu index, session (4 bytes), counter (8 bytes LE), zeros
++    memcpy(header, job->header, 108);
++    uint8_t* nonce = header + 108;
++    memset(nonce, 0, 32);
++    memcpy(nonce, job->xn, job->xn_len);
++    uint8_t tmp[13];
++    tmp[0] = (uint8_t)idx;
++    for (int i = 0; i < 4; i++) tmp[1 + i] = (uint8_t)(session >> (8 * i));
++    for (int i = 0; i < 8; i++) tmp[5 + i] = (uint8_t)(counter >> (8 * i));
++    const size_t n2 = 32 - job->xn_len;
++    if (n2 >= 13) memcpy(nonce + job->xn_len, tmp, 13);
++    else {   // short nonce2: gpu index + counter only
++        nonce[job->xn_len] = (uint8_t)idx;
++        for (size_t i = 1; i < n2; i++) nonce[job->xn_len + i] = (uint8_t)(counter >> (8 * (i - 1)));
++    }
++    counter++;
++
++}
++
++static void complete_nonce(int idx, int dev, const std::shared_ptr<const PoolJob>& job,
++                           const uint8_t header[EQ_HEADER_BYTES], const uint32_t* sols, int nc, double ms)
++{
++    GpuStat& st = *g_stats[idx];
++    const uint8_t* nonce = header + 108;
++    const size_t n2 = 32 - job->xn_len;
++    st.runs++;
++    st.run_ms = (int)ms;
++    st.beat_ms = now_ms();
++    std::vector<std::vector<uint32_t>> good;
++    int dupes = 0, bad = 0;
++    std::string why;
++    filter_candidates(header, sols, nc, good, dupes, bad, &why);
++    st.dupes += dupes;
++    if (bad) {
++        st.bad += bad;
++        LOG("GPU %d: %d WRONG solution(s) rejected by the CPU check (%s): unstable clocks?", dev, bad, why.c_str());
++    }
++    st.sols += good.size();
++    if (good.empty()) return;
++    bool stale;
++    {
++        std::lock_guard<std::mutex> lk(g_mtx);
++        stale = g_clean_seq > job->seq;
++    }
++    if (stale) return;
++    for (auto& s : good) {
++        uint8_t sol[EQ_SOL_BYTES], h[32];
++        eq_compress(s.data(), sol);
++        eq_block_hash(header, sol, h);
++        if (!hash_le_target(h, job->target)) continue;
++        Share sh;
++        sh.job = job;
++        sh.seq = job->seq;
++        sh.job_id = job->job_id;
++        sh.ntime_hex = job->ntime_hex;
++        sh.nonce2_hex = to_hex(nonce + job->xn_len, n2);
++        sh.sol_hex = "fd4005" + to_hex(sol, EQ_SOL_BYTES);
++        uint8_t hb[32];
++        for (int i = 0; i < 32; i++) hb[i] = h[31 - i];
++        sh.hash_hex = to_hex(hb, 32);
++        sh.gpu = dev;
++        sh.block = hash_le_target(h, job->net_target);
++        st.shares++;
++        if (sh.block) LOG("GPU %d: BLOCK candidate (hash %s)", dev, sh.hash_hex.c_str());
++        std::lock_guard<std::mutex> lk(g_mtx);
++        g_shares.push_back(sh);
++    }
++}
++
++static void solver_failed(int dev, void* g)
++{
++    LOG("GPU %d: CUDA error: %s", dev, tg_last_error(g));
++    g_gpu_failed = dev + 1;
++    g_running = false;
++}
++
++static void gpu_worker(const Config& cfg, int idx, int dev)
++{
++    (void)cfg;
++    GpuStat& st = *g_stats[idx];
++    void* g = init_solver(idx, dev);
++    if (!g) return;
++    const uint32_t session = nonce_session(idx, dev);
+     uint64_t counter = 0;
+     std::vector<uint32_t> sols((size_t)TG_MAX_SOLS * EQ_SOL_INDICES);
+-
+     while (g_running) {
+         st.beat_ms = now_ms();
+-        std::shared_ptr<const PoolJob> job;
+-        bool paused;
+-        {
+-            std::lock_guard<std::mutex> lk(g_mtx);
+-            job = g_job;
+-            paused = g_paused;
+-        }
+-        if (paused || !job) { std::this_thread::sleep_for(std::chrono::milliseconds(20)); continue; }
+-
+-        // nonce = extranonce1 || nonce2; nonce2 = gpu index, session (4 bytes), counter (8 bytes LE), zeros
++        auto job = current_job();
++        if (!job) { std::this_thread::sleep_for(std::chrono::milliseconds(20)); continue; }
+         uint8_t header[EQ_HEADER_BYTES];
+-        memcpy(header, job->header, 108);
+-        uint8_t* nonce = header + 108;
+-        memset(nonce, 0, 32);
+-        memcpy(nonce, job->xn, job->xn_len);
+-        uint8_t tmp[13];
+-        tmp[0] = (uint8_t)idx;
+-        for (int i = 0; i < 4; i++) tmp[1 + i] = (uint8_t)(session >> (8 * i));
+-        for (int i = 0; i < 8; i++) tmp[5 + i] = (uint8_t)(counter >> (8 * i));
+-        const size_t n2 = 32 - job->xn_len;
+-        if (n2 >= 13) memcpy(nonce + job->xn_len, tmp, 13);
+-        else {   // short nonce2: gpu index + counter only
+-            nonce[job->xn_len] = (uint8_t)idx;
+-            for (size_t i = 1; i < n2; i++) nonce[job->xn_len + i] = (uint8_t)(counter >> (8 * (i - 1)));
+-        }
+-        counter++;
+-
+-        int nc = 0;
+-        double ms = 0;
+-        if (tg_solve(g, header, nonce, sols.data(), &nc, &ms) != 0) {
+-            LOG("GPU %d: CUDA error: %s", dev, tg_last_error(g));
+-            g_gpu_failed = dev + 1;
+-            g_running = false;
++        prepare_nonce(job, idx, session, counter, header);
++        int nc = 0; double ms = 0;
++        if (tg_solve(g, header, header + 108, sols.data(), &nc, &ms) != 0) {
++            solver_failed(dev, g);
+             break;
+         }
+-        st.runs++;
+-        st.run_ms = (int)ms;
+-        st.beat_ms = now_ms();
+-        std::vector<std::vector<uint32_t>> good;
+-        int dupes = 0, bad = 0;
+-        std::string why;
+-        filter_candidates(header, sols.data(), nc, good, dupes, bad, &why);
+-        st.dupes += dupes;
+-        if (bad) {
+-            st.bad += bad;
+-            LOG("GPU %d: %d WRONG solution(s) rejected by the CPU check (%s): unstable clocks?", dev, bad, why.c_str());
+-        }
+-        st.sols += good.size();
+-        if (good.empty()) continue;
+-        bool stale;
+-        {
+-            std::lock_guard<std::mutex> lk(g_mtx);
+-            stale = g_clean_seq > job->seq;
+-        }
+-        if (stale) continue;
+-        for (auto& s : good) {
+-            uint8_t sol[EQ_SOL_BYTES], h[32];
+-            eq_compress(s.data(), sol);
+-            eq_block_hash(header, sol, h);
+-            if (!hash_le_target(h, job->target)) continue;
+-            Share sh;
+-            sh.job = job;
+-            sh.seq = job->seq;
+-            sh.job_id = job->job_id;
+-            sh.ntime_hex = job->ntime_hex;
+-            sh.nonce2_hex = to_hex(nonce + job->xn_len, n2);
+-            sh.sol_hex = "fd4005" + to_hex(sol, EQ_SOL_BYTES);
+-            uint8_t hb[32];
+-            for (int i = 0; i < 32; i++) hb[i] = h[31 - i];
+-            sh.hash_hex = to_hex(hb, 32);
+-            sh.gpu = dev;
+-            sh.block = hash_le_target(h, job->net_target);
+-            st.shares++;
+-            if (sh.block) LOG("GPU %d: BLOCK candidate (hash %s)", dev, sh.hash_hex.c_str());
+-            std::lock_guard<std::mutex> lk(g_mtx);
+-            g_shares.push_back(sh);
+-        }
++        complete_nonce(idx, dev, job, header, sols.data(), nc, ms);
+     }
+     st.alive = false;
+     tg_destroy(g);
+ }
+ 
++#ifdef TG_STATIC
++// Each lane owns its context, pinned staging, monotonically increasing nonce
++// counter and the exact job/header snapshot associated with the submitted nonce.
++struct SolverLane {
++    int idx, dev;
++    void* gpu = nullptr;
++    uint32_t session = 0;
++    uint64_t counter = 0;
++    std::shared_ptr<const PoolJob> job;
++    uint8_t header[EQ_HEADER_BYTES]{};
++    std::vector<uint32_t> sols;
++    explicit SolverLane(int i, int d) : idx(i), dev(d), session(nonce_session(i,d)),
++        sols((size_t)TG_MAX_SOLS * EQ_SOL_INDICES) {}
++};
++
++static void grouped_worker(const Config& cfg, std::vector<std::pair<int,int>> assignments)
++{
++    std::vector<SolverLane> lanes;
++    lanes.reserve(assignments.size());
++    bool fallback = false;
++    for (auto a : assignments) {
++        if (!g_running) break;
++        lanes.emplace_back(a.first, a.second);
++        SolverLane& l = lanes.back();
++        l.gpu = init_solver(l.idx, l.dev);
++        if (!l.gpu) break;
++        if (!tg_async_ready(l.gpu)) { fallback = true; break; }
++    }
++    auto cleanup = [&] {
++        for (auto& l : lanes) if (l.gpu) {
++            g_stats[l.idx]->alive = false;
++            tg_destroy(l.gpu);
++            l.gpu = nullptr;
++        }
++    };
++    if (fallback && g_running) {
++        cleanup();
++        LOG("grouped CUDA: pinned memory or stream query unavailable; reverting this group to dedicated workers");
++        std::vector<std::thread> classic;
++        for (auto a : assignments) classic.emplace_back(gpu_worker, std::cref(cfg), a.first, a.second);
++        for (auto& t : classic) t.join();
++        return;
++    }
++    LOG("grouped CUDA: %zu solver(s) on one host worker, idle poll %d us", lanes.size(), cfg.poll_us);
++    while (g_running) {
++        bool progressed = false;
++        bool pending = false;
++        // Submit and poll one independent nonce per device/instance. Sleep
++        // whenever no lane can progress; never busy-spin on a CUDA stream.
++        for (auto& l : lanes) {
++            if (!g_running) break;
++            auto& st = *g_stats[l.idx];
++            if (l.job) {
++                int nc=0; double ms=0;
++                int rc=tg_poll(l.gpu,l.sols.data(),&nc,&ms);
++                if (rc == 1) { pending=true; continue; }
++                if (rc != 0) { solver_failed(l.dev,l.gpu); break; }
++                complete_nonce(l.idx,l.dev,l.job,l.header,l.sols.data(),nc,ms);
++                l.job.reset();
++                progressed=true;
++            }
++            st.beat_ms=now_ms(); // do not refresh this heartbeat while a stream is stuck
++            if (!g_running) break;
++            l.job=current_job();
++            if (!l.job) continue;
++            prepare_nonce(l.job,l.idx,l.session,l.counter,l.header);
++            if (tg_submit(l.gpu,l.header,l.header+108) != 0) {
++                solver_failed(l.dev,l.gpu);
++                break;
++            }
++            pending=true;
++            progressed=true;
++        }
++        if (!progressed && g_running) {
++            if (pending) std::this_thread::sleep_for(std::chrono::microseconds(cfg.poll_us));
++            else std::this_thread::sleep_for(std::chrono::milliseconds(20));
++        }
++    }
++    // Drain queued work before releasing buffers, even on failed/paused jobs.
++    cleanup();
++}
++
++static std::vector<std::vector<std::pair<int,int>>> group_assignments(const std::vector<int>& wdev, int workers)
++{
++    size_t n=std::min(wdev.size(),(size_t)std::max(1,workers));
++    std::vector<std::vector<std::pair<int,int>>> groups(n);
++    for (size_t i=0;i<wdev.size();i++) groups[i%n].emplace_back((int)i,wdev[i]);
++    return groups;
++}
++#endif
++
+ // ---------------------------------------------------------------------------
+ // pool client (Zcash-style equihash stratum)
+ // ---------------------------------------------------------------------------
+@@ -1028,6 +1157,13 @@
+     { std::lock_guard<std::mutex> lk(g_mtx); g_job = j; g_paused = false; g_job_seq = 1; }
+     for (size_t i = 0; i < devs.size(); i++) { g_stats.emplace_back(new GpuStat()); g_stats.back()->dev = devs[i]; }
+     std::vector<std::thread> th;
++#ifdef TG_STATIC
++    if (cfg.host_workers > 0) {
++        auto groups=group_assignments(devs,cfg.host_workers);
++        LOG("BENCH host scheduler: %zu grouped worker(s) for %zu solver(s)", groups.size(),devs.size());
++        for (auto& group : groups) th.emplace_back(grouped_worker,std::cref(cfg),std::move(group));
++    } else
++#endif
+     for (size_t i = 0; i < devs.size(); i++) th.emplace_back(gpu_worker, std::cref(cfg), (int)i, devs[i]);
+     for (int i = 0; i < 600 && g_running; i++) {
+         bool all = true;
+@@ -1297,7 +1433,7 @@
+             printf("TCashMiner %s - TCASH (TCSH) Equihash 200,9 BLAKE3 GPU miner, no dev fee\n"
+                    "  tcashminer [--config file] [--args-file file] [-o url] [-u address.rig] [-p x] [--gpus 0,1|all]\n"
+                    "             [--solo http://host:port] [--rpcauth user:pass] [--instances N] [--sched auto|spin|yield|blocking]\n"
+-                   "             [--cuda-pinned 0|1] [--cuda-map 0|1] [--cafile f] [--stats s] [--log file] [--status-file f] [--test] [--bench [s]]\n",
++                   "             [--cuda-pinned 0|1] [--cuda-map 0|1] [--host-workers 0..64] [--poll-us 100..20000] [--cafile f] [--stats s] [--log file] [--status-file f] [--test] [--bench [s]]\n",
+                    TCASHMINER_VERSION);
+             return 0;
+         }
+@@ -1360,6 +1496,13 @@
+     LOG("solver instances: %s%s", ilog.c_str(), cfg.instances > 0 ? " (forced)" : "");
+     for (size_t i = 0; i < wdev.size(); i++) { g_stats.emplace_back(new GpuStat()); g_stats.back()->dev = wdev[i]; }
+     std::vector<std::thread> th;
++#ifdef TG_STATIC
++    if (cfg.host_workers > 0) {
++        auto groups = group_assignments(wdev,cfg.host_workers);
++        LOG("host scheduler: %zu grouped worker(s) for %zu solver(s)", groups.size(), wdev.size());
++        for (auto& group : groups) th.emplace_back(grouped_worker, std::cref(cfg), std::move(group));
++    } else
++#endif
+     for (size_t i = 0; i < wdev.size(); i++) th.emplace_back(gpu_worker, std::cref(cfg), (int)i, wdev[i]);
+     if (solo) LOG("SOLO mode: node %s, %zu GPU(s)", cfg.solo.c_str(), devs.size());
+     std::thread net(solo ? solo_worker : pool_worker, std::cref(cfg));
+--- a/pkg/hiveos/h-config.sh
++++ b/pkg/hiveos/h-config.sh
+@@ -25,6 +25,6 @@
+   echo "# from the flight sheet (later lines win)"
+   printf '%s\n' "$CUSTOM_USER_CONFIG" | tr ';' '\n' \
+     | sed -e 's/^[[:space:]]*--\([a-z_-]*\)[[:space:]]\+/\1=/' -e 's/^[[:space:]]*//' \
+-    | grep -E '^(gpus|devices|instances|sched|cuda_pinned|cuda-pinned|cuda_map|cuda-map|solo|rpcauth|stats|cafile|pool|url)[[:space:]]*=' || true
++    | grep -E '^(gpus|devices|instances|sched|cuda_pinned|cuda-pinned|cuda_map|cuda-map|host_workers|host-workers|poll_us|poll-us|solo|rpcauth|stats|cafile|pool|url)[[:space:]]*=' || true
+ } > "$CUSTOM_CONFIG_FILENAME.tmp" && mv -f "$CUSTOM_CONFIG_FILENAME.tmp" "$CUSTOM_CONFIG_FILENAME"
+ true
