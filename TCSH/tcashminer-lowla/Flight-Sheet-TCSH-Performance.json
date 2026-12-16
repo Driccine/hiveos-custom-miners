@@ -1,5 +1,5 @@
 {
-  "name": "TCSH - TCashMiner 1.1.0_hive.1 - Pinned CUDA Experimental",
+  "name": "TCSH - TCashMiner 1.1.0_hive.2 - Performance (2 instances)",
   "isFavorite": false,
   "items": [
     {
@@ -17,8 +17,8 @@
         "pass": "x",
         "miner": "tcashminer",
         "template": "%WAL%.%WORKER_NAME%",
-        "install_url": "https://github.com/Driccine/hiveos-custom-miners/releases/download/tcashminer-v1.1.0-hive.1/tcashminer-1.1.0_hive.1.tar.gz",
-        "user_config": "sched=blocking\ninstances=2\ncuda_pinned=1\ncuda_map=1"
+        "install_url": "https://github.com/Driccine/hiveos-custom-miners/releases/download/tcashminer-v1.1.0-hive.2/tcashminer-1.1.0_hive.2.tar.gz",
+        "user_config": "sched=blocking\ninstances=2\ncuda_pinned=1\ncuda_map=0"
       },
       "pool_geo": []
     }

@@ -25,7 +25,7 @@ jobs:
           retention-days: 7
   publish:
     needs: verify
-    if: github.event_name == 'push' && github.ref == 'refs/heads/tcashminer-lowla-1.1.0' && contains(github.event.head_commit.message, '[release tcashminer-v1.1.0-hive.1]')
+    if: github.event_name == 'push' && github.ref == 'refs/heads/tcashminer-lowla-1.1.0' && contains(github.event.head_commit.message, '[release tcashminer-v1.1.0-hive.2]')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -42,12 +42,12 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          tag=tcashminer-v1.1.0-hive.1
+          tag=tcashminer-v1.1.0-hive.2
           sha256sum -c SHA256SUMS
-          gh release create "$tag" tcashminer-1.1.0_hive.1.tar.gz Flight-Sheet-TCSH-Low-LA.json Flight-Sheet-TCSH-Pinned-Test.json SHA256SUMS \
+          gh release create "$tag" tcashminer-1.1.0_hive.2.tar.gz Flight-Sheet-TCSH-Low-LA.json Flight-Sheet-TCSH-Performance.json Flight-Sheet-TCSH-Legacy-Transfers.json SHA256SUMS \
             --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title 'TCSH • TCashMiner 1.1.0_hive.1 • experimental Low LA' \
-            --notes 'Experimental, offline CPU proofs and mocked CUDA tests; no GPU/LA benchmark. Start on one rig with sched=blocking, instances=2, cuda_pinned=0. Enable cuda_pinned=1 separately for an A/B test. cuda_map=1 prints kernel occupancy estimates. Upstream gacanga/TCashMiner 1.1.0, GPL source and licenses included. No pool, wallet, overclock or driver change.'
+            --title 'TCSH • TCashMiner 1.1.0_hive.2 • experimental Low LA' \
+            --notes 'Experimental; SSE2 four-way host validation, exact duplicate checking and pinned streams enabled in the Low-LA profile. Offline CPU proofs and mocked CUDA tests; no GPU/LA benchmark. Start on one rig with sched=blocking, instances=1, cuda_pinned=1. Legacy-transfers profile reverts pinned allocation; Performance profile uses two instances. Upstream gacanga/TCashMiner 1.1.0, GPL source and licenses included. No pool, wallet, overclock or driver change.'
           mkdir check
           gh release download "$tag" --dir check
           cmp SHA256SUMS check/SHA256SUMS

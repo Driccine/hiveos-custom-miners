@@ -1,0 +1,26 @@
+{
+  "name": "TCSH - TCashMiner 1.1.0_hive.2 - Legacy transfers",
+  "isFavorite": false,
+  "items": [
+    {
+      "coin": "TCSH",
+      "pool_ssl": false,
+      "pool_urls": [
+        "pool.tcash.one:3334"
+      ],
+      "dpool_ssl": false,
+      "miner": "custom",
+      "miner_alt": "tcashminer",
+      "miner_config": {
+        "url": "pool.tcash.one:3334",
+        "algo": "equihash200_9",
+        "pass": "x",
+        "miner": "tcashminer",
+        "template": "%WAL%.%WORKER_NAME%",
+        "install_url": "https://github.com/Driccine/hiveos-custom-miners/releases/download/tcashminer-v1.1.0-hive.2/tcashminer-1.1.0_hive.2.tar.gz",
+        "user_config": "sched=blocking\ninstances=1\ncuda_pinned=0\ncuda_map=0"
+      },
+      "pool_geo": []
+    }
+  ]
+}

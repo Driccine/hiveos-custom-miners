@@ -1,0 +1,189 @@
+--- /dev/null
++++ b/gpu/tcash_distinct.h
+@@ -0,0 +1,17 @@
++// Exact duplicate test for 512 Equihash indices, including all uint32_t
++// values. Open addressing avoids sorting and heap allocation.
++#pragma once
++#include <cstdint>
++static inline bool tcash_distinct512(const uint32_t* idx) {
++    uint64_t table[1024] = {}; // 0 = empty; key+1 cannot overflow uint64_t.
++    for(unsigned i=0;i<512;i++) {
++        const uint64_t key=uint64_t(idx[i])+1;
++        unsigned slot=(idx[i]*uint32_t(2654435761u)) >> 22;
++        while(table[slot]) {
++            if(table[slot]==key) return false;
++            slot=(slot+1)&1023;
++        }
++        table[slot]=key;
++    }
++    return true;
++}
+--- /dev/null
++++ b/gpu/blake3/tcash_blake3_batch4.h
+@@ -0,0 +1,63 @@
++// Four independent TCASH BLAKE3 list calls. Same compression and flags as
++// tcash_eh_blake3.h (MIT); no change to GPU kernels or consensus.
++#pragma once
++#include "tcash_eh_blake3.h"
++#if defined(__x86_64__) || defined(_M_X64)
++#include <emmintrin.h>
++namespace tcash_batch {
++using V = __m128i;
++static inline V splat(uint32_t x) { return _mm_set1_epi32(static_cast<int>(x)); }
++template<int N> static inline V rotr(V x) {
++    return _mm_or_si128(_mm_srli_epi32(x,N), _mm_slli_epi32(x,32-N));
++}
++static inline void g(V& a, V& b, V& c, V& d, V x, V y) {
++    a = _mm_add_epi32(_mm_add_epi32(a,b),x); d = rotr<16>(_mm_xor_si128(d,a));
++    c = _mm_add_epi32(c,d); b = rotr<12>(_mm_xor_si128(b,c));
++    a = _mm_add_epi32(_mm_add_epi32(a,b),y); d = rotr<8>(_mm_xor_si128(d,a));
++    c = _mm_add_epi32(c,d); b = rotr<7>(_mm_xor_si128(b,c));
++}
++template<int R> static inline void round(V s[16], const V m[16]) {
++    const uint8_t* sc = TCASH_EH_BLAKE3_MSG_SCHEDULE[R];
++    g(s[0],s[4],s[8],s[12],m[sc[0]],m[sc[1]]);
++    g(s[1],s[5],s[9],s[13],m[sc[2]],m[sc[3]]);
++    g(s[2],s[6],s[10],s[14],m[sc[4]],m[sc[5]]);
++    g(s[3],s[7],s[11],s[15],m[sc[6]],m[sc[7]]);
++    g(s[0],s[5],s[10],s[15],m[sc[8]],m[sc[9]]);
++    g(s[1],s[6],s[11],s[12],m[sc[10]],m[sc[11]]);
++    g(s[2],s[7],s[8],s[13],m[sc[12]],m[sc[13]]);
++    g(s[3],s[4],s[9],s[14],m[sc[14]],m[sc[15]]);
++}
++static inline void call4(const tcash_eh_blake3_ctx* ctx, const uint32_t group[4], uint8_t out[4][64]) {
++    V s[16], m[16];
++    for(int i=0;i<8;i++) s[i]=splat(ctx->cv2[i]);
++    for(int i=0;i<4;i++) s[8+i]=splat(TCASH_EH_BLAKE3_IV[i]);
++    s[12]=s[13]=_mm_setzero_si128(); s[14]=splat(16);
++    s[15]=splat(TCASH_EH_BLAKE3_CHUNK_END | TCASH_EH_BLAKE3_ROOT | TCASH_EH_BLAKE3_DERIVE_KEY_MATERIAL);
++    for(int i=0;i<3;i++) m[i]=splat(ctx->tail[i]);
++    m[3]=_mm_setr_epi32(static_cast<int>(group[0]),static_cast<int>(group[1]),static_cast<int>(group[2]),static_cast<int>(group[3]));
++    for(int i=4;i<16;i++) m[i]=_mm_setzero_si128();
++    round<0>(s,m); round<1>(s,m); round<2>(s,m); round<3>(s,m);
++    round<4>(s,m); round<5>(s,m); round<6>(s,m);
++    // Transpose each group of four words into four contiguous per-call rows.
++    V words[16];
++    for(int i=0;i<8;i++) {
++        words[i]=_mm_xor_si128(s[i],s[i+8]);
++        words[i+8]=_mm_xor_si128(s[i+8],splat(ctx->cv2[i]));
++    }
++    for(int i=0;i<16;i+=4) {
++        V a=_mm_unpacklo_epi32(words[i],words[i+1]), b=_mm_unpackhi_epi32(words[i],words[i+1]);
++        V c=_mm_unpacklo_epi32(words[i+2],words[i+3]), d=_mm_unpackhi_epi32(words[i+2],words[i+3]);
++        _mm_storeu_si128(reinterpret_cast<V*>(out[0]+4*i),_mm_unpacklo_epi64(a,c));
++        _mm_storeu_si128(reinterpret_cast<V*>(out[1]+4*i),_mm_unpackhi_epi64(a,c));
++        _mm_storeu_si128(reinterpret_cast<V*>(out[2]+4*i),_mm_unpacklo_epi64(b,d));
++        _mm_storeu_si128(reinterpret_cast<V*>(out[3]+4*i),_mm_unpackhi_epi64(b,d));
++    }
++}
++}
++#else
++namespace tcash_batch {
++static inline void call4(const tcash_eh_blake3_ctx* ctx, const uint32_t group[4], uint8_t out[4][64]) {
++    for(int i=0;i<4;i++) tcash_eh_blake3_call_len(ctx,group[i],out[i],64);
++}
++}
++#endif
+--- a/gpu/tg_engine.cpp
++++ b/gpu/tg_engine.cpp
+@@ -1,3 +1,4 @@
++#include "tcash_distinct.h"
+ // tg_engine.cpp - TCashMiner GPU engine without the CUDA toolkit at run time: the CUDA driver (nvcuda.dll /
+ // libcuda.so.1) is loaded dynamically, the djezo kernels come precompiled from tg_kernels.bin (one cubin per GPU
+ // architecture, sm_50 to sm_120, plus PTX compute_50 / compute_120 that the driver compiles for any newer GPU).
+@@ -421,11 +422,7 @@
+ 
+ static bool duped(const uint32_t* prf)
+ {
+-    std::vector<uint32_t> s(prf, prf + 512);
+-    std::sort(s.begin(), s.end());
+-    for (int i = 1; i < 512; i++)
+-        if (s[i] <= s[i - 1]) return true;
+-    return false;
++    return !tcash_distinct512(prf);
+ }
+ static void sort_pair(uint32_t* a, uint32_t len)
+ {
+--- a/src/eq_host.cpp
++++ b/src/eq_host.cpp
+@@ -5,6 +5,8 @@
+ #include <algorithm>
+ #include <vector>
+ #include "../gpu/blake3/tcash_eh_blake3.h"
++#include "../gpu/blake3/tcash_blake3_batch4.h"
++#include "../gpu/tcash_distinct.h"
+ 
+ void eq_call(const uint8_t header[EQ_HEADER_BYTES], uint32_t g, uint8_t out[50])
+ {
+@@ -57,12 +59,8 @@
+ 
+ bool eq_distinct(const uint32_t idx[EQ_SOL_INDICES])
+ {
+-    uint32_t s[EQ_SOL_INDICES];
+-    std::copy(idx, idx + EQ_SOL_INDICES, s);
+-    std::sort(s, s + EQ_SOL_INDICES);
+-    for (int i = 1; i < EQ_SOL_INDICES; i++)
+-        if (s[i] == s[i - 1]) return false;
+-    return true;
++    static_assert(EQ_SOL_INDICES == 512, "512-index Equihash only");
++    return tcash_distinct512(idx);
+ }
+ 
+ void eq_canonical(uint32_t idx[EQ_SOL_INDICES])
+@@ -100,11 +98,16 @@
+     tcash_eh_blake3_init(&c, header, header + 108);
+     uint32_t X[(size_t)EQ_SOL_INDICES * (EQ_K + 1)];
+     uint32_t first[EQ_SOL_INDICES];
+-    for (int i = 0; i < EQ_SOL_INDICES; i++) {
+-        uint8_t h[50];
+-        tcash_eh_blake3_call(&c, idx[i] / 2, h);
+-        digits_of(h + (idx[i] % 2) * EQ_ENTRY_BYTES, &X[(size_t)i * (EQ_K + 1)]);
+-        first[i] = idx[i];
++    static_assert(EQ_SOL_INDICES % 4 == 0, "batch size");
++    for (int i = 0; i < EQ_SOL_INDICES; i += 4) {
++        uint32_t groups[4];
++        uint8_t h[4][64];
++        for (int j = 0; j < 4; j++) groups[j] = idx[i+j] / 2;
++        tcash_batch::call4(&c, groups, h);
++        for (int j = 0; j < 4; j++) {
++            digits_of(h[j] + (idx[i+j] % 2) * EQ_ENTRY_BYTES, &X[(size_t)(i+j) * (EQ_K + 1)]);
++            first[i+j] = idx[i+j];
++        }
+     }
+     int n = EQ_SOL_INDICES;
+     for (int step = 0; step < EQ_K; step++) {
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -62,7 +62,7 @@
+ #include "http_rpc.h"
+ #include "../gpu/tg_api.h"
+ 
+-#define TCASHMINER_VERSION "1.1.0_hive.1"
++#define TCASHMINER_VERSION "1.1.0_hive.2"
+ 
+ using Clock = std::chrono::steady_clock;
+ 
+@@ -367,20 +367,19 @@
+ static void filter_candidates(const uint8_t header[EQ_HEADER_BYTES], const uint32_t* sols, int nc,
+                               std::vector<std::vector<uint32_t>>& out, int& dupes, int& bad, std::string* why_bad)
+ {
+-    std::set<std::vector<uint32_t>> seen;
++    const size_t initial = out.size();
+     for (int c = 0; c < nc; c++) {
+         std::vector<uint32_t> idx(sols + (size_t)c * EQ_SOL_INDICES, sols + (size_t)(c + 1) * EQ_SOL_INDICES);
+         if (!eq_distinct(idx.data())) { dupes++; continue; }
+         eq_canonical(idx.data());
+-        if (seen.count(idx)) { dupes++; continue; }
++        if (std::find(out.begin() + initial, out.end(), idx) != out.end()) { dupes++; continue; }
+         std::string why;
+         if (!eq_validate(header, idx.data(), &why)) {
+             bad++;
+             if (why_bad) *why_bad = why;
+             continue;
+         }
+-        seen.insert(idx);
+-        out.push_back(idx);
++        out.push_back(std::move(idx));
+     }
+ }
+ 
