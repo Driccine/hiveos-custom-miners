@@ -1,0 +1,283 @@
+diff --git a/crates/tenq/kernels/tenq_cuda.cu b/crates/tenq/kernels/tenq_cuda.cu
+--- a/crates/tenq/kernels/tenq_cuda.cu
++++ b/crates/tenq/kernels/tenq_cuda.cu
+@@ -3,13 +3,34 @@
+ #ifndef TENQ_LIGHT
+ #define TENQ_LIGHT 0
+ #endif
++#ifndef HPB
+ #define HPB 4
++#endif
++#ifndef TENQ_NATIVE_XOR
++#define TENQ_NATIVE_XOR 1
++#endif
++#if HPB != 2 && HPB != 4 && HPB != 8
++#error unsupported TenQ hashes per block
++#endif
+ #define SCR 1024
+ #define RECORD (16 + 512 + 256)
+ #define MESSAGE (RECORD + 1)
+ #define BLOCKS (MESSAGE / 34)
+ #define TAIL (MESSAGE % 34)
+ #define FINAL_GROUP 128
++
++// All callers use one complete warp per hash. The existing scratchpad barriers
++// must remain: the warp reduction itself is not a shared-memory barrier.
++__device__ __forceinline__ uint32_t warp_xor32(uint32_t value) {
++#if TENQ_NATIVE_XOR && defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
++    return __reduce_xor_sync(0xffffffffu, value);
++#else
++#pragma unroll
++    for (int offset = 16; offset > 0; offset >>= 1)
++        value ^= __shfl_xor_sync(0xffffffffu, value, offset);
++    return value;
++#endif
++}
+ 
+ __device__ __forceinline__ uint32_t rotl32(uint32_t x, uint32_t n) { return __funnelshift_l(x, x, n); }
+ __device__ __forceinline__ uint64_t rotl64(uint64_t x, uint32_t n) { return (x << n) | (x >> ((64u - n) & 63u)); }
+@@ -219,8 +240,7 @@
+         }
+     }
+     uint32_t prev = mix32(r[12] ^ rotl32(r[13], lane) ^ r[14] ^ (lane + 1) * 0x9e3779b9u);
+-#pragma unroll
+-    for (int s = 16; s > 0; s >>= 1) prev ^= __shfl_xor_sync(0xffffffffu, prev, s);
++    prev = warp_xor32(prev);
+     uint32_t idx = mix32(prev ^ s0) & mask;
+     __syncwarp();
+     for (uint32_t t = 0; t < rounds; t++) {
+@@ -270,9 +290,7 @@
+         TENQ_TEMPLATES(r, salt, tpl)
+         scratch[lane * 32 + (r[10] & 31)] ^= r[11];
+         const uint32_t con = mix32(r[12] ^ rotl32(r[13], lane) ^ r[14] ^ (lane + 1) * 0x9e3779b9u);
+-        uint32_t next = con;
+-#pragma unroll
+-        for (int s2 = 16; s2 > 0; s2 >>= 1) next ^= __shfl_xor_sync(0xffffffffu, next, s2);
++        const uint32_t next = warp_xor32(con);
+         const uint32_t o1 = 1 + (next & 15), o2 = 16 + ((next >> 4) & 15);
+         const uint32_t n1 = __shfl_sync(0xffffffffu, con, (lane + o1) & 31);
+         const uint32_t n2 = __shfl_sync(0xffffffffu, con, (lane + o2) & 31);
+diff --git a/bins/miner/src/devices/cuda.rs b/bins/miner/src/devices/cuda.rs
+--- a/bins/miner/src/devices/cuda.rs
++++ b/bins/miner/src/devices/cuda.rs
+@@ -23,7 +23,48 @@
+ typedef unsigned int uint32_t;\n\
+ typedef unsigned long long uint64_t;";
+ const FINAL_THREADS: u32 = FINAL_GROUP_SIZE as u32;
+-const SEARCH_THREADS: u32 = 32 * HASHES_PER_SEARCH_GROUP as u32;
++const DEFAULT_HPB: u32 = HASHES_PER_SEARCH_GROUP as u32;
++
++#[derive(Clone, Copy, Debug)]
++struct CudaTuning {
++    hashes_per_block: u32,
++    native_xor: bool,
++}
++
++impl CudaTuning {
++    fn parse(hpb: Option<&str>, native_xor: Option<&str>) -> Result<Self> {
++        let hashes_per_block = match hpb {
++            None => DEFAULT_HPB,
++            Some("2") => 2,
++            Some("4") => 4,
++            Some("8") => 8,
++            _ => return Err(anyhow!("TENQ_CUDA_HPB must be 2, 4 or 8")),
++        };
++        let native_xor = match native_xor {
++            None | Some("1") => true,
++            Some("0") => false,
++            _ => return Err(anyhow!("TENQ_CUDA_NATIVE_XOR must be 0 or 1")),
++        };
++        Ok(Self {
++            hashes_per_block,
++            native_xor,
++        })
++    }
++
++    fn from_env() -> Result<Self> {
++        fn read(name: &str) -> Result<Option<String>> {
++            match std::env::var(name) {
++                Ok(value) => Ok(Some(value)),
++                Err(std::env::VarError::NotPresent) => Ok(None),
++                Err(error) => Err(anyhow!("{name}: {error}")),
++            }
++        }
++        Self::parse(
++            read("TENQ_CUDA_HPB")?.as_deref(),
++            read("TENQ_CUDA_NATIVE_XOR")?.as_deref(),
++        )
++    }
++}
+ 
+ struct Kernels {
+     seed: CudaFunction,
+@@ -34,6 +75,7 @@
+ pub(super) struct Cuda {
+     context: Arc<CudaContext>,
+     capability: (i32, i32),
++    tuning: CudaTuning,
+     stream: Arc<CudaStream>,
+     /// Built for each epoch, since its round templates are compiled in.
+     kernels: Option<Kernels>,
+@@ -111,12 +153,22 @@
+         unsafe { sys::cuDevicePrimaryCtxSetFlags_v2(device, blocking) }.result()?;
+         let context = CudaContext::new(ordinal)?;
+         let capability = context.compute_capability()?;
++        let tuning = CudaTuning::from_env()?;
++        tracing::info!(
++            gpu = ordinal,
++            sm_major = capability.0,
++            sm_minor = capability.1,
++            hashes_per_block = tuning.hashes_per_block,
++            native_xor = tuning.native_xor && capability.0 >= 8,
++            "TenQ CUDA tuning"
++        );
+         let compute_units =
+             context.attribute(CUdevice_attribute::CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT)? as u32;
+         let stream = context.default_stream();
+         Ok(Self {
+             context,
+             capability,
++            tuning,
+             kernels: None,
+             from_cache: light,
+             compute_units,
+@@ -142,10 +194,11 @@
+ fn kernels(
+     context: &Arc<CudaContext>,
+     capability: (i32, i32),
++    tuning: CudaTuning,
+     light: bool,
+     epoch_seed: &[u8; 64],
+ ) -> Result<Kernels> {
+-    let module = context.load_module(compile(capability, light, epoch_seed)?)?;
++    let module = context.load_module(compile(capability, tuning, light, epoch_seed)?)?;
+     Ok(Kernels {
+         seed: module.load_function("tenq_seed")?,
+         search: module.load_function("tenq_search")?,
+@@ -161,25 +214,37 @@
+     }
+ }
+ 
+-fn per_search(count: u32) -> LaunchConfig {
++fn per_search(count: u32, hashes_per_block: u32) -> LaunchConfig {
+     LaunchConfig {
+-        grid_dim: (count.div_ceil(HASHES_PER_SEARCH_GROUP as u32), 1, 1),
+-        block_dim: (SEARCH_THREADS, 1, 1),
++        grid_dim: (count.div_ceil(hashes_per_block), 1, 1),
++        block_dim: (32 * hashes_per_block, 1, 1),
+         shared_mem_bytes: 0,
+     }
+ }
+ 
+-fn compile((major, minor): (i32, i32), light: bool, epoch_seed: &[u8; 64]) -> Result<Ptx> {
++fn compile(
++    (major, minor): (i32, i32),
++    tuning: CudaTuning,
++    light: bool,
++    epoch_seed: &[u8; 64],
++) -> Result<Ptx> {
+     let source = format!("{NVRTC_TYPES}\n{}", tenq::kernels::cuda_source(epoch_seed));
+     let source = CString::new(source)?;
+     let program = nvrtc::result::create_program(&source, None)?;
+     let architecture = format!("--gpu-architecture=sm_{major}{minor}");
+     let mode = format!("-DTENQ_LIGHT={}", u8::from(light));
++    let hpb = format!("-DHPB={}", tuning.hashes_per_block);
++    let native_xor = format!("-DTENQ_NATIVE_XOR={}", u8::from(tuning.native_xor));
+     // SAFETY: `program` lives until the single destroy call; `image` is sized as NVRTC reports.
+     let (cubin, destroyed) = unsafe {
+         let cubin = match nvrtc::result::compile_program(
+             program,
+-            &[architecture.as_str(), mode.as_str()],
++            &[
++                architecture.as_str(),
++                mode.as_str(),
++                hpb.as_str(),
++                native_xor.as_str(),
++            ],
+         ) {
+             Ok(()) => {
+                 let mut size = 0;
+@@ -233,6 +298,7 @@
+         self.kernels = Some(kernels(
+             &self.context,
+             self.capability,
++            self.tuning,
+             self.from_cache,
+             epoch_seed,
+         )?);
+@@ -319,7 +385,7 @@
+                 .arg(&self.prefix)
+                 .arg(&mut *records)
+                 .arg(&count);
+-            search.launch(per_search(count))?;
++            search.launch(per_search(count, self.tuning.hashes_per_block))?;
+ 
+             let mut finish = self.stream.launch_builder(&kernels.finish);
+             finish
+@@ -346,3 +412,66 @@
+         self.compute_units
+     }
+ }
++
++#[cfg(test)]
++mod tuning_tests {
++    use super::*;
++
++    #[test]
++    fn default_and_explicit_profiles() {
++        let tuning = CudaTuning::parse(None, None).unwrap();
++        assert_eq!(tuning.hashes_per_block, 4);
++        assert!(tuning.native_xor);
++        for hpb in ["2", "4", "8"] {
++            let tuning = CudaTuning::parse(Some(hpb), Some("0")).unwrap();
++            assert_eq!(tuning.hashes_per_block, hpb.parse::<u32>().unwrap());
++            assert!(!tuning.native_xor);
++        }
++        for invalid in ["", "0", "3", "16"] {
++            assert!(CudaTuning::parse(Some(invalid), None).is_err());
++        }
++        assert!(CudaTuning::parse(None, Some("yes")).is_err());
++    }
++
++    #[test]
++    fn search_launch_covers_every_attempt_once() {
++        for hpb in [2, 4, 8] {
++            for count in [1, 2, 3, 4, 8, 9, 127, 128, 129] {
++                let launch = per_search(count, hpb);
++                assert_eq!(launch.block_dim, (32 * hpb, 1, 1));
++                assert_eq!(launch.grid_dim, (count.div_ceil(hpb), 1, 1));
++                let mapped = (0..launch.grid_dim.0 * hpb)
++                    .filter(|&attempt| attempt < count)
++                    .collect::<Vec<_>>();
++                assert_eq!(mapped, (0..count).collect::<Vec<_>>());
++            }
++        }
++    }
++
++    /// NVRTC compiles to CUBIN without a physical GPU. Run explicitly on a host
++    /// with the supported CUDA 12.4 NVRTC runtime; these are not share tests.
++    #[test]
++    #[ignore = "requires NVRTC 12.4"]
++    fn nvrtc_profiles_compile() {
++        assert!(compiler_present(), "NVRTC unavailable");
++        for capability in [(7, 5), (8, 6)] {
++            for hashes_per_block in [2, 4, 8] {
++                for native_xor in [false, true] {
++                    for light in [false, true] {
++                        let tuning = CudaTuning {
++                            hashes_per_block,
++                            native_xor,
++                        };
++                        compile(capability, tuning, light, &[0x7e; 64])
++                            .unwrap_or_else(|error| {
++                                panic!(
++                                    "sm_{}{} HPB={hashes_per_block} native_xor={native_xor} light={light}: {error:#}",
++                                    capability.0, capability.1
++                                )
++                            });
++                    }
++                }
++            }
++        }
++    }
++}

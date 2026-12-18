@@ -1,0 +1,76 @@
+--- a/bins/miner/src/tests/gpu.rs
++++ b/bins/miner/src/tests/gpu.rs
+@@ -386,3 +386,73 @@
+         vec![(u64::MAX, second), (1, [0x20; 32])]
+     );
+ }
++
++#[test]
++fn trai_shares_cpu_rejects_a_corrupted_candidate_and_partitions_39_gpus() {
++    use std::collections::HashSet;
++    let job = job_in(Network::Development, TenQMode::Full, 9, [u8::MAX; 32]);
++    let mut nonces = HashSet::new();
++    for index in 0..39 {
++        let unit = gpu_unit(index);
++        for counter in [0_u64, 1, 0x1234_5678_9abc_def0, u64::MAX] {
++            let nonce = job.nonce(unit, counter);
++            assert!(nonces.insert(nonce), "GPU{index} repeated a nonce");
++            assert_eq!(nonce[..8], counter.to_le_bytes());
++            assert_eq!(nonce[8..12], unit.to_le_bytes());
++            assert_eq!(nonce[30..], [0xab, 0xcd]);
++        }
++    }
++    let unit = gpu_unit(0);
++    let mut value = job.value(unit, 42).unwrap();
++    assert!(verify(&job, unit, (42, value)).is_ok());
++    value[31] ^= 1;
++    assert!(verify(&job, unit, (42, value)).is_err());
++}
++
++fn trai_shares_check_cuda(network: Network) {
++    // Deliberately fail if CUDA is unavailable, rather than passing a skipped test.
++    let devices = cuda::list();
++    assert!(!devices.is_empty(), "CUDA hardware required for TRAI share validation");
++    let job = job_in(network, TenQMode::Full, 9, [u8::MAX; 32]);
++    assert!(job.tenq.dataset().is_some(), "full dataset required");
++    for device in devices {
++        eprintln!("TRAI validating CUDA device {} ({})", device.position, device.name);
++        let unit = gpu_unit(device.position);
++        let mut backend = cuda::Cuda::new(device.position, false).unwrap();
++        backend.load_epoch(&job.tenq).unwrap();
++        let base = job.preimage_for(unit, 0);
++        // Exercise incomplete groups, last full group and partial final group.
++        for (start, count) in [(0_u64, 1_u32), (5, 3), (30, 7), (90, 129), (u64::MAX - 2, 3)] {
++            let expected: Vec<_> = (0..count)
++                .map(|offset| {
++                    let counter = start.wrapping_add(u64::from(offset));
++                    (counter, job.value(unit, counter).unwrap())
++                })
++                .collect();
++            let target = expected[expected.len() / 2].1;
++            let filtered: Vec<_> = expected.iter().copied()
++                .filter(|(_, value)| *value <= target)
++                .collect();
++            assert_eq!(backend.search(&base, &[u8::MAX; 32], start, count).unwrap(), expected,
++                "all candidates must match CPU exactly, CUDA device {}", device.position);
++            assert_eq!(backend.search(&base, &target, start, count).unwrap(), filtered,
++                "inclusive target filtering, CUDA device {}", device.position);
++            assert!(backend.search(&base, &[0; 32], start, count).unwrap().is_empty());
++            for candidate in filtered {
++                verify(&job, unit, candidate).unwrap();
++            }
++        }
++    }
++}
++
++#[test]
++#[ignore = "requires actual CUDA/NVRTC on every installed NVIDIA GPU"]
++fn trai_shares_cuda_all_cards_development() {
++    trai_shares_check_cuda(Network::Development);
++}
++
++#[test]
++#[ignore = "requires actual CUDA/NVRTC and full 2 GiB mainnet dataset"]
++fn trai_shares_cuda_all_cards_mainnet() {
++    trai_shares_check_cuda(Network::Mainnet);
++}

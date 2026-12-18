@@ -1,0 +1,43 @@
+name: TRAI experimental build (no release)
+on:
+  push:
+    branches: [trai/tenq-low-la]
+    paths:
+      - 'TRAI/**'
+      - '.github/workflows/trai-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python3 -m unittest discover -s TRAI/tests -p 'test_*.py' -v
+          python3 -m unittest discover -s TRAI/tests -p '*_test.py' -v
+  build:
+    needs: offline-tests
+    runs-on: ubuntu-latest
+    container: ubuntu:20.04
+    timeout-minutes: 90
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Dependencies (build container only)
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates curl build-essential clang libclang-dev cmake pkg-config libssl-dev python3 jq binutils
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain manager
+        run: |
+          curl --proto '=https' --tlsv1.2 --fail --show-error --silent --location https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Build and unit-test pinned upstream
+        run: TRAI/build.sh
+      - name: Upload experimental artifacts (not a GitHub Release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: trai-tenq-experimental-x86_64
+          path: TRAI/dist/
+          if-no-files-found: error

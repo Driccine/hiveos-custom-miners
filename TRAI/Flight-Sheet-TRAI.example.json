@@ -1,0 +1,13 @@
+{
+  "status": "template-only; no published installation asset",
+  "coin": "TRAI",
+  "miner": "custom",
+  "custom_miner_name": "tenrai-miner-opt",
+  "custom_version": "0.1.0_hive.1",
+  "installation_url": null,
+  "algorithm": "tenq",
+  "wallet_worker_template": "%WAL%.%WORKER_NAME%",
+  "pool_url": "stratum+tls://nushypool.com:40019",
+  "password": "",
+  "extra_config_arguments": "--gpu-only --backend cuda --no-fallback --pool"
+}

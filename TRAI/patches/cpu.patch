@@ -1,0 +1,53 @@
+--- a/bins/miner/src/source/mod.rs
++++ b/bins/miner/src/source/mod.rs
+@@ -12,8 +12,23 @@
+ 
+ const EPOCH_RETIRE_TIMEOUT: Duration = Duration::from_secs(10);
+ 
++/// Bound dataset-building CPU usage so the GPU feeder and pool connection retain
++/// CPU time on small mining rigs. TENQ_BUILD_THREADS allows a measured override.
+ pub(crate) fn build_threads() -> usize {
+-    std::thread::available_parallelism().map_or(1, |count| count.get())
++    let available = std::thread::available_parallelism().map_or(1, |count| count.get());
++    let configured = std::env::var("TENQ_BUILD_THREADS").ok();
++    let threads = select_build_threads(available, configured.as_deref());
++    tracing::debug!(threads, available, "TenQ dataset builder thread budget");
++    threads
++}
++
++fn select_build_threads(available: usize, configured: Option<&str>) -> usize {
++    let available = available.max(1);
++    let automatic = available.saturating_sub(1).clamp(1, 2);
++    configured
++        .and_then(|value| value.parse::<usize>().ok())
++        .filter(|&value| value > 0)
++        .map_or(automatic, |value| value.min(available))
+ }
+ 
+ pub(crate) async fn prepare(
+@@ -83,6 +98,25 @@
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn dataset_builder_reserves_cpu_for_gpu_feeders() {
++        for (available, configured, expected) in [
++            (0, None, 1),
++            (1, None, 1),
++            (2, None, 1),
++            (3, None, 2),
++            (24, None, 2),
++            (24, Some("4"), 4),
++            (2, Some("4"), 2),
++            (8, Some("1"), 1),
++            (8, Some("0"), 2),
++            (8, Some("-1"), 2),
++            (8, Some("invalid"), 2),
++        ] {
++            assert_eq!(select_build_threads(available, configured), expected);
++        }
++    }
++
+     #[tokio::test]
+     async fn a_stuck_device_cannot_block_epoch_retirement_forever() {
+         let retained = Arc::new(());
