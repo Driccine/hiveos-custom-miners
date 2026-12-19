@@ -1,0 +1,65 @@
+name: POWM HiveOS integration and experimental release
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['POWM/**', '.github/workflows/powm-release.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Verify signed binaries, test the adapter and validate the installed archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PYTHON=/usr/bin/python3
+          if ! "$PYTHON" -c 'import cryptography'; then
+            sudo apt-get update
+            sudo apt-get install -y python3-cryptography
+          fi
+          bash POWM/build.sh
+          "$PYTHON" -B -m unittest discover -s POWM/tests -v
+          bash POWM/package.sh
+          (cd POWM/dist && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: powm-release
+          path: POWM/dist/
+          if-no-files-found: error
+          retention-days: 7
+  publish:
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[release powm-v1.0.0-hive.1]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: powm-release
+          path: files
+      - name: Publish new prerelease and recheck all downloads
+        working-directory: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=powm-v1.0.0-hive.1
+          sha256sum -c SHA256SUMS
+          gh release create "$tag" powm-1.0.0_hive.1.tar.gz Flight-Sheet-POWM-Mainnet.json \
+            Flight-Sheet-POWM-Testnet.json PowMachina-source-v1.0.0.tar.gz SHA256SUMS \
+            --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title 'POWM · HiveOS NVIDIA 1.0.0_hive.1 · Expérimental' \
+            --notes 'Intégration du mineur officiel PowMachina v1.0.0 pour MachinaHash-G. NVIDIA 580+ requis. Mainnet avec nœud local et adresse publique powm1q, testnet séparé avec adresse tpowm1q. Aucun secret sur le rig. Commencer sur un seul rig et vérifier les shares. Tests logiciels et Stratum local uniquement, aucun résultat GPU ou gain garanti. Voir [le guide HiveOS](https://github.com/Driccine/hiveos-custom-miners/blob/powm-v1.0.0-hive.1/POWM/README.md).'
+          mkdir check
+          gh release download "$tag" --dir check
+          cmp SHA256SUMS check/SHA256SUMS
+          (cd check && sha256sum -c SHA256SUMS)

@@ -1,0 +1,26 @@
+{
+  "name": "POWM - Mainnet - Noeud local - NVIDIA",
+  "isFavorite": false,
+  "items": [
+    {
+      "coin": "POWM",
+      "pool_ssl": false,
+      "pool_urls": [
+        "stratum+tcp://127.0.0.1:7699"
+      ],
+      "dpool_ssl": false,
+      "miner": "custom",
+      "miner_alt": "powm",
+      "miner_config": {
+        "url": "stratum+tcp://127.0.0.1:7699",
+        "algo": "MachinaHash-G",
+        "miner": "powm",
+        "template": "%WAL%.%WORKER_NAME%",
+        "install_url": "https://github.com/Driccine/hiveos-custom-miners/releases/download/powm-v1.0.0-hive.1/powm-1.0.0_hive.1.tar.gz",
+        "user_config": "--local-node",
+        "pass": "x"
+      },
+      "pool_geo": []
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "name": "POWM - TESTNET - Stratum T1 - NVIDIA",
+  "isFavorite": false,
+  "items": [
+    {
+      "coin": "POWM",
+      "pool_ssl": false,
+      "pool_urls": [
+        "stratum+tcp://stratum-t1.powmachina.com:17699"
+      ],
+      "dpool_ssl": false,
+      "miner": "custom",
+      "miner_alt": "powm",
+      "miner_config": {
+        "url": "stratum+tcp://stratum-t1.powmachina.com:17699",
+        "algo": "MachinaHash-G",
+        "miner": "powm",
+        "template": "%WAL%.%WORKER_NAME%",
+        "install_url": "https://github.com/Driccine/hiveos-custom-miners/releases/download/powm-v1.0.0-hive.1/powm-1.0.0_hive.1.tar.gz",
+        "user_config": "--testnet",
+        "pass": "x"
+      },
+      "pool_geo": []
+    }
+  ]
+}
