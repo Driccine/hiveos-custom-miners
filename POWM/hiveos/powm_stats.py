@@ -2,12 +2,14 @@
 import json
 import os
 import re
-import subprocess
+import ctypes as C
+import signal
+import gpu_map
 import sys
 import time
 
 
-VERSION = '1.0.0_hive.1'
+VERSION = '1.0.0_hive.2'
 MAX_AGE = 75  # Two missed reports plus scheduling slack.
 TAIL = 128 * 1024
 STAMP = '%Y/%m/%d %H:%M:%S'
@@ -59,36 +61,45 @@ def latest(log, now):
     return stats
 
 
-def telemetry(indices):
-    """Keep actual device ordinals even when --gpu-devices skips cards."""
+def sensors(rows):
+    """NVML by full UUID, never by ordinal. No nvidia-smi subprocess per poll."""
+    empty = [(None, None)] * len(rows)
     try:
-        output = subprocess.check_output(
-            ['nvidia-smi', '--query-gpu=index,pci.bus_id,temperature.gpu,fan.speed',
-             '--format=csv,noheader,nounits'], stderr=subprocess.DEVNULL, timeout=3)
-    except (OSError, subprocess.SubprocessError):
-        return {}
-    rows = {}
-    for line in output.decode(errors='replace').splitlines():
-        fields = [s.strip() for s in line.split(',')]
-        if len(fields) != 4 or not fields[0].isdigit():
-            continue
-        index, pci, temp, fan = fields
-        bus = re.fullmatch(r'(?:[0-9a-fA-F]+:)?([0-9a-fA-F]{2}):[0-9a-fA-F]{2}\.\d', pci)
-        rows[int(index)] = (int(bus[1], 16) if bus else None,
-                            int(temp) if temp.isdigit() else None,
-                            int(fan) if fan.isdigit() else None)
-    mask = os.getenv('CUDA_VISIBLE_DEVICES')
-    if mask is not None:
+        nv = C.CDLL('libnvidia-ml.so.1')
+        if nv.nvmlInit_v2() != 0:
+            return empty
         try:
-            visible = [int(s) for s in mask.split(',')]
-            indices = [visible[i] for i in indices]
-        except (ValueError, IndexError):
-            return {}  # No safe ordinal mapping for UUIDs or an incomplete mask.
-    result = {}
-    for n, field in enumerate(('bus_numbers', 'temp', 'fan')):
-        values = [rows[i][n] if i in rows else None for i in indices]
-        if any(v is not None for v in values):
-            result[field] = values
+            result = []
+            for row in rows:
+                handle = C.c_void_p()
+                if nv.nvmlDeviceGetHandleByUUID(row['uuid'].encode('ascii'), C.byref(handle)):
+                    result.append((None, None))
+                    continue
+                temp, fan = C.c_uint(), C.c_uint()
+                ok_t = nv.nvmlDeviceGetTemperature(handle, 0, C.byref(temp)) == 0
+                ok_f = nv.nvmlDeviceGetFanSpeed(handle, C.byref(fan)) == 0
+                result.append((temp.value if ok_t else None, fan.value if ok_f else None))
+            return result
+        finally:
+            nv.nvmlShutdown()
+    except (OSError, AttributeError):
+        return empty
+
+
+def telemetry(indices):
+    """The miner logs launch-time CUDA ordinals, independently of h-stats' environment."""
+    mapping = gpu_map.load()
+    if not indices or not set(indices).issubset(mapping):
+        return {}
+    rows = [mapping[i] for i in indices]
+    buses = [int(row['pci'].split(':')[1], 16) for row in rows]
+    # Hive reports only the bus byte, which can collide across PCI domains.
+    result = {'bus_numbers': buses} if len(buses) == len(set(buses)) else {}
+    values = sensors(rows)
+    for n, field in enumerate(('temp', 'fan')):
+        column = [pair[n] for pair in values]
+        if any(value is not None for value in column):
+            result[field] = column
     return result
 
 
@@ -104,4 +115,5 @@ def read_stats(log):
 
 
 if __name__ == '__main__':
+    signal.alarm(4)  # Bound a stuck telemetry read in standalone h-stats.
     print(read_stats(sys.argv[1]))

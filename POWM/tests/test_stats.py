@@ -15,13 +15,7 @@ import powm_stats as stats
 
 
 SPEED = 'speed GPU0 1.22 MH/s, GPU2 321.54 kH/s, GPU4 545 H/s | accepted 17, rejected 1, blocks 0'
-SMI = b"""4, 00000000:2B:00.0, 62, N/A
-2, 00000000:0A:00.0, 59, 0
-0, 00000000:01:00.0, 53, 44
-1, 00000000:05:00.0, 52, 33
-"""
-
-
+MAPPING = {i: {"pci": "0000:{:02x}:00.0".format(bus)} for i, bus in ((0,1),(2,10),(4,43))}
 class StatsTests(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()
@@ -32,7 +26,10 @@ class StatsTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         os.environ.pop('CUDA_VISIBLE_DEVICES', None)
-        smi = patch.object(stats.subprocess, 'check_output', return_value=SMI)
+        mapping = patch.object(stats.gpu_map, 'load', return_value=MAPPING)
+        mapping.start()
+        self.addCleanup(mapping.stop)
+        smi = patch.object(stats, 'sensors', return_value=[(53,44),(59,0),(62,None)])
         self.smi = smi.start()
         self.addCleanup(smi.stop)
 
@@ -49,7 +46,7 @@ class StatsTests(unittest.TestCase):
         self.assertEqual(data['hs'], [1220000, 321540, 545])
         self.assertEqual(data['hs_units'], 'hs')
         self.assertEqual(data['algo'], 'MachinaHash-G')
-        self.assertEqual(data['ver'], '1.0.0_hive.1')
+        self.assertEqual(data['ver'], '1.0.0_hive.2')
         self.assertEqual(data['ar'], [18, 1])
         self.assertEqual(data['bus_numbers'], [1, 10, 43])
         self.assertEqual(data['temp'], [53, 59, 62])
@@ -82,18 +79,15 @@ class StatsTests(unittest.TestCase):
     def test_no_smi_preserves_report_and_real_zero(self):
         self.log.write_text(self.line('PowMachina miner v1.0.0', 250) + 'x' * stats.TAIL + '\n' +
                             self.line('speed GPU3 0 H/s | accepted 0, rejected 0, blocks 0'))
-        for err in (OSError(), subprocess.TimeoutExpired('nvidia-smi', 3)):
-            self.smi.side_effect = err
-            data = stats.latest(self.log, self.now)
-            self.assertEqual(data['hs'], [0])
-            self.assertEqual(data['uptime'], 250)
-            self.assertFalse({'temp', 'fan', 'bus_numbers'}.intersection(data))
+        data = stats.latest(self.log, self.now)
+        self.assertEqual(data['hs'], [0])
+        self.assertEqual(data['uptime'], 250)
+        self.assertFalse({'temp', 'fan', 'bus_numbers'}.intersection(data))
 
-    def test_cuda_mask(self):
+    def test_cuda_mask_does_not_override_active_mapping(self):
         os.environ['CUDA_VISIBLE_DEVICES'] = '4,0,2'
-        self.assertEqual(stats.telemetry([0, 2])['bus_numbers'], [43, 10])
-        os.environ['CUDA_VISIBLE_DEVICES'] = 'GPU-unknown'
-        self.assertEqual(stats.telemetry([0]), {})
+        self.assertEqual(stats.telemetry([0, 2])['bus_numbers'], [1, 10])
+        self.assertEqual(stats.telemetry([3]), {})
 
     def test_sourced_nonexported_log_and_reset(self):
         self.log.write_text(self.line(SPEED))

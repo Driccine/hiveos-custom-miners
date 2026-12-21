@@ -40,3 +40,5 @@ for file in build/powmachina-miner build/libpowm-cuda.so build/powmachinad; do
 done
 build/powmachina-miner --help 2>&1 | grep -- '-gpu-devices'
 build/powmachinad -help 2>&1 | grep -- '-stratum '
+
+( source cuda/build-plugin.sh )

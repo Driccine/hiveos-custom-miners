@@ -1,5 +1,5 @@
 {
-  "name": "POWM - Mainnet - Noeud local - NVIDIA",
+  "name": "POWM - Mainnet - NVIDIA Low LA - Noeud local",
   "isFavorite": false,
   "items": [
     {
@@ -16,8 +16,8 @@
         "algo": "MachinaHash-G",
         "miner": "powm",
         "template": "%WAL%.%WORKER_NAME%",
-        "install_url": "https://github.com/Driccine/hiveos-custom-miners/releases/download/powm-v1.0.0-hive.1/powm-1.0.0_hive.1.tar.gz",
-        "user_config": "--local-node",
+        "install_url": "https://github.com/Driccine/hiveos-custom-miners/releases/download/powm-v1.0.0-hive.2/powm-1.0.0_hive.2.tar.gz",
+        "user_config": "--local-node --low-la --wait-us 2000",
         "pass": "x"
       },
       "pool_geo": []

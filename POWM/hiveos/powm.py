@@ -16,6 +16,7 @@ import time
 from urllib.parse import urlsplit
 
 import runtime
+import gpu_map
 
 ROOT = Path(__file__).resolve().parent
 LOCAL = "stratum+tcp://127.0.0.1:7699"
@@ -51,7 +52,7 @@ def check_address(addr, testnet):
 
 class Options(argparse.ArgumentParser):
     def error(self, message):
-        raise ValueError("Réglages acceptés : --testnet, --local-node, --gpu-devices 0,2, --gpu-duty 1 à 100.")
+        raise ValueError("Réglages acceptés : --testnet, --local-node, --gpu-devices 0,2, --gpu-duty 1 à 100, --low-la, --wait-us 500 à 4000.")
 
 
 def devices(value):
@@ -74,9 +75,13 @@ def settings(template, pool, extra, rig):
     mode.add_argument("--local-node", action="store_true")
     parser.add_argument("--gpu-devices", default="all")
     parser.add_argument("--gpu-duty", default=100, type=int)
+    parser.add_argument("--low-la", action="store_true")
+    parser.add_argument("--wait-us", type=int)
     flags = parser.parse_args(shlex.split(extra))
     if not 1 <= flags.gpu_duty <= 100:
         raise ValueError("Utiliser --gpu-duty de 1 à 100.")
+    if flags.wait_us is not None and (not flags.low_la or not 500 <= flags.wait_us <= 4000):
+        raise ValueError("--wait-us requiert --low-la et une valeur de 500 à 4000 µs.")
     ids = devices(flags.gpu_devices)
     addr, _, worker = template.strip().partition(".")
     check_address(addr, flags.testnet)
@@ -100,7 +105,8 @@ def settings(template, pool, extra, rig):
     if (flags.testnet and port == 7699) or (not flags.testnet and port == 17699):
         raise ValueError("Réseau et port POWM incohérents.")
     return dict(address=addr, worker=worker, pool=pool, ids=ids, duty=flags.gpu_duty,
-                testnet=flags.testnet, local=flags.local_node)
+                testnet=flags.testnet, local=flags.local_node,
+                low_la=flags.low_la, wait_us=flags.wait_us or 2000)
 
 
 def save_config(path):
@@ -133,7 +139,7 @@ def load_config(path):
     return settings(*raw)
 
 
-def verify(local):
+def verify(local, low_la=False):
     if os.uname().machine != "x86_64":
         raise RuntimeError("Linux x86_64 requis.")
     for name, digest in DIGESTS.items():
@@ -143,47 +149,59 @@ def verify(local):
         if item.is_symlink() or hashlib.sha256(item.read_bytes()).hexdigest() != digest:
             raise RuntimeError("Échec du contrôle SHA-256 de " + name)
     print("POWM | binaires officiels v1.0.0 vérifiés")
+    if low_la:
+        plugin = ROOT / "libpowm-la.so"
+        wanted = (ROOT / "low-la.sha256").read_text().strip()
+        if plugin.is_symlink() or wanted != hashlib.sha256(plugin.read_bytes()).hexdigest() + "  libpowm-la.so":
+            raise RuntimeError("Échec du contrôle SHA-256 du module CUDA personnalisé.")
+        print("POWM | module expérimental Low LA contrôlé (compilation HiveOS)")
 
 
-def gpus(ids):
-    try:
-        out = subprocess.check_output(["nvidia-smi", "--query-gpu=index,name,driver_version",
-                                      "--format=csv,noheader,nounits"], timeout=12, universal_newlines=True)
-    except (OSError, subprocess.SubprocessError) as e:
-        raise RuntimeError("Cartes NVIDIA inaccessibles via nvidia-smi : {}".format(e))
-    rows = [s.split(",") for s in out.strip().splitlines() if s.strip()]
-    if not rows or any(len(r) != 3 or not r[2].strip().split(".")[0].isdigit() for r in rows):
-        raise RuntimeError("Pilote NVIDIA ou GPU non identifié.")
-    if any(int(r[2].strip().split(".")[0]) < 580 for r in rows):
-        raise RuntimeError("Pilote NVIDIA 580 ou plus récent requis. Version détectée : " + rows[0][2].strip())
-    available = [int(r[0].strip()) for r in rows]
-    if os.environ.get("CUDA_VISIBLE_DEVICES") is not None:
-        mask = os.environ["CUDA_VISIBLE_DEVICES"].split(",")
-        if not all(m.isdigit() and int(m) in available for m in mask):
-            raise RuntimeError("Masque CUDA non numérique ou carte invisible. Vérifier CUDA_VISIBLE_DEVICES.")
-        available = list(range(len(mask)))
-    if not set(ids).issubset(available):
-        raise ValueError("Indice absent des GPU NVIDIA visibles.")
-    print("POWM | NVIDIA {} | GPU demandés {}".format(rows[0][2].strip(), ids or available))
-    return ids or available
+def gpus(ids, publish=False):
+    selected, driver, mapping = gpu_map.discover(ids)
+    if driver < 580:
+        raise RuntimeError("Pilote NVIDIA 580 ou plus récent requis. Version détectée : {}".format(driver))
+    for ordinal in selected:
+        row = mapping[ordinal]
+        print("POWM | CUDA {} -> PCI {} | NVIDIA {} | {} | UUID …{}".format(
+            ordinal, row["pci"], row["index"], row["name"], row["uuid"][-8:]))
+    if publish:
+        gpu_map.save(mapping)
+    return selected
 
 
-def gpu_command(prefix, ids, duty):
+def tune(low_la, wait_us):
+    if not low_la:
+        return
+    # Limit the Go scheduler, not the number of GPU contexts or the rig's CPU affinity.
+    current = os.getenv("GOMAXPROCS", "")
+    cap = min(2, len(os.sched_getaffinity(0)))
+    if current.isdigit() and int(current) > 0:
+        cap = min(cap, int(current))
+    os.environ["GOMAXPROCS"] = str(max(1, cap))
+    os.environ["POWM_GPU_WAIT"] = "blocking"
+    os.environ["POWM_HIVE_WAIT_US"] = str(wait_us)
+    print("POWM | Low LA | attente CUDA jusqu’à {} µs par pause | GOMAXPROCS={}".format(
+        wait_us, os.environ["GOMAXPROCS"]))
+
+
+def gpu_command(prefix, ids, duty, low_la=False):
+    plugin = "libpowm-la.so" if low_la else "libpowm-cuda.so"
     cmd = prefix + [str(ROOT / "powmachina-miner"), "--cpu=false", "--gpu=on",
-                    "--cuda-lib", str(ROOT / "libpowm-cuda.so"), "--gpu-duty", str(duty)]
+                    "--cuda-lib", str(ROOT / plugin), "--gpu-duty", str(duty)]
     if ids:
         cmd.extend(["--gpu-devices", ",".join(map(str, ids))])
     return cmd
 
 
 def miner_command(prefix, cfg):
-    return gpu_command(prefix, cfg["ids"], cfg["duty"]) + (
+    return gpu_command(prefix, cfg["ids"], cfg["duty"], cfg["low_la"]) + (
         ["--testnet"] if cfg["testnet"] else []) + [
         "--pool", cfg["pool"], "--address", cfg["address"], "--worker", cfg["worker"]]
 
 
-def benchmark(prefix, ids, expected):
-    cmd = gpu_command(prefix, ids, 100) + ["--benchmark", "60s"]
+def benchmark(prefix, ids, expected, low_la=False):
+    cmd = gpu_command(prefix, ids, 100, low_la) + ["--benchmark", "60s"]
     print("POWM | benchmark local de 60 s après initialisation, sans envoi de shares")
     result = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, timeout=300, universal_newlines=True)
@@ -253,16 +271,20 @@ def main(action, arg):
     if action == "config":
         save_config(Path(arg))
         return 0
-    cfg = None if action == "benchmark" else load_config(Path(arg))
+    bench = action in ("benchmark", "benchmark-la")
+    cfg = None if bench else load_config(Path(arg))
+    low_la = cfg["low_la"] if cfg else action == "benchmark-la"
     ids = cfg["ids"] if cfg else devices(arg)
-    verify(bool(cfg and cfg["local"]))
-    expected = gpus(ids)
+    verify(bool(cfg and cfg["local"]), low_la)
+    expected = gpus(ids, action == "run")
+    tune(low_la, cfg["wait_us"] if cfg else 2000)
     prefix = runtime.prefix()
     if prefix:
         print("POWM | bibliothèques privées, système inchangé")
-    if action == "benchmark":
-        benchmark(prefix, ids, expected)
+    if bench:
+        benchmark(prefix, expected, expected, low_la)
         return 0
+    cfg["ids"] = expected
     miner = miner_command(prefix, cfg)
     if action == "check":
         subprocess.run(miner[:len(prefix)+1] + ["--help"], stdout=subprocess.DEVNULL,

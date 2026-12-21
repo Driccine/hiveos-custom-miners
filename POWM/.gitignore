@@ -3,3 +3,5 @@
 __pycache__/
 *.pyc
 /hiveos/config.json
+
+/hiveos/.gpu-map.json

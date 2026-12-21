@@ -59,7 +59,7 @@ class Integration(unittest.TestCase):
             m = item["miner_config"]
             self.assertEqual(item["pool_urls"], [m["url"]])
             self.assertEqual(item["miner_alt"], m["miner"])
-            self.assertEqual(m["install_url"].split("/")[-1], "powm-1.0.0_hive.1.tar.gz")
+            self.assertEqual(m["install_url"].split("/")[-1], "powm-1.0.0_hive.2.tar.gz")
             cfg = powm.settings(m["template"].replace("%WAL%",addr),m["url"],m["user_config"],"Rig-P1")
             args = powm.miner_command([],cfg)
             self.assertEqual("--testnet" in args, addr == TEST)
@@ -91,14 +91,17 @@ class Integration(unittest.TestCase):
         self.assertEqual(cfg["worker"],"rig_1")
 
     def test_driver(self):
-        with patch.dict(os.environ, {}, clear=True), patch.object(subprocess,"check_output") as smi:
-            smi.return_value = "0, RTX 2080 Ti, 550.142\n"
+        row = dict(uuid="GPU-00000000-0000-0000-0000-000000000001",
+                   index=2, pci="0000:01:00.0", name="RTX 3060")
+        with patch.object(powm.gpu_map, "discover") as scan, patch.object(powm.gpu_map, "save") as save:
+            scan.return_value = ([0],550,{0:row})
             with self.assertRaisesRegex(RuntimeError, "580"):
-                powm.gpus([])
-            smi.return_value = "0, RTX 3060, 595.91.07\n1, RTX 2080 Ti, 595.91.07\n"
-            self.assertEqual(powm.gpus([]), [0,1])
-            with self.assertRaises(ValueError):
-                powm.gpus([2])
+                powm.gpus([], True)
+            scan.return_value = ([0],580,{0:row})
+            self.assertEqual(powm.gpus([]), [0])
+            save.assert_not_called()
+            self.assertEqual(powm.gpus([0], True), [0])
+            save.assert_called_once_with({0:row})
 
     def test_official_binaries(self):
         with patch.object(powm, "ROOT", BASE / "build"):

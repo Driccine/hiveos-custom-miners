@@ -1,0 +1,45 @@
+--- a/plugin/powm_cuda.cu
++++ b/plugin/powm_cuda.cu
+@@ -33,6 +33,7 @@
+ #include "kernel_src.h"
+ #endif
+ #include "powm_cuda.h"
++#include "wait.hpp"
+ 
+ struct Ctx {
+     int dev;
+@@ -46,6 +47,7 @@
+     int tpb, blocks;
+     uint32_t per_thread;
+     bool epoch_ready, job_ready;
++    unsigned wait_us;
+     // special = the per-epoch kernels are loaded and used instead of the generic ones (POWM_NVRTC).
+     bool special;
+ #ifdef POWM_NVRTC
+@@ -251,6 +253,12 @@
+     Ctx *c = new Ctx();
+     memset(c, 0, sizeof *c);
+     c->dev = dev;
++    // Keep an explicit, bounded upper limit. The wrapper supplies 500..4000.
++    c->wait_us = 2000;
++    if (const char *v = getenv("POWM_HIVE_WAIT_US")) {
++        long us = std::strtol(v, nullptr, 10);
++        if (us >= 500 && us <= 4000) c->wait_us = static_cast<unsigned>(us);
++    }
+     cudaError_t e = cudaSetDevice(dev);
+     if (e == cudaSuccess && pmh_wait_blocking()) {
+         // Before anything is created on the card (tune.h, pmh_wait_blocking). If the runtime refuses
+@@ -374,6 +382,13 @@
+     TRY(cudaSetDevice(c->dev), "cudaSetDevice");
+     TRY(cudaMemsetAsync(c->count, 0, 4, c->stream), "memset");
+     TRY(launch_search(c, c->stream, c->blocks, c->tpb, start, c->per_thread), "k_search");
++    // A transfer to a pageable host pointer can block even with cudaMemcpyAsync.
++    // Wait with interruptible sleeps *before* copying. Do not query the default
++    // stream: only this card's nonblocking stream determines readiness.
++    cudaError_t done = powm_wait::until_ready(
++        [c]() { return cudaStreamQuery(c->stream); },
++        powm_wait::sleep_us, cudaErrorNotReady, c->wait_us);
++    TRY(done, "search stream");
+     uint32_t n = 0;
+     TRY(cudaMemcpyAsync(&n, c->count, 4, cudaMemcpyDeviceToHost, c->stream), "count");
+     TRY(cudaStreamSynchronize(c->stream), "sync");
