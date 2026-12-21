@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p build
 "${PYTHON:-python3}" -B verify.py
-url=https://github.com/powmachina/powmachina/releases/download/v1.0.0
+url=https://github.com/powmachina/powmachina/releases/download/v1.0.2
 verify_file() {
     printf '%s  %s\n' "$1" "$2" | sha256sum -c -
 }
@@ -20,18 +20,18 @@ download_checked() {
         return 1
     fi
 }
-for name in powmachina-miner-linux-x64-v1.0.0.tar.gz powmachinad; do
+for name in powmachina-miner-linux-x64-v1.0.2.tar.gz powmachinad; do
     hash=$(awk -v key="$name" '$2 == key {print $1}' vendor/SHA256SUMS)
     [[ $hash =~ ^[0-9a-f]{64}$ ]]
     download_checked "build/$name" "$hash" "$url/$name"
 done
-tar -xzf build/powmachina-miner-linux-x64-v1.0.0.tar.gz -C build --no-same-owner powmachina-miner libpowm-cuda.so README.txt
+tar -xzf build/powmachina-miner-linux-x64-v1.0.2.tar.gz -C build --no-same-owner powmachina-miner libpowm-cuda.so README.txt
 chmod 755 build/{powmachinad,powmachina-miner}
 (cd build && sha256sum --ignore-missing -c ../vendor/SHA256SUMS)
 # Retain a source archive as an independent release asset.
-rev=dbf1a5e1291b1e7a40b6d3ff1775594c5cd6e9c2
-download_checked build/PowMachina-source-v1.0.0.tar.gz a892579488e65a56e6a95218f43ef11005dfb89ec27ccadc1ab4398a3087289f "https://codeload.github.com/powmachina/powmachina/tar.gz/$rev"
-tar_id=$(gzip -dc build/PowMachina-source-v1.0.0.tar.gz | { git get-tar-commit-id; cat >/dev/null; })
+rev=d228f6a4ebfa627034d954511005ef01adfc823a
+download_checked build/PowMachina-source-v1.0.2.tar.gz 135c79ad82f18e4e0387519ad55cda9bfe5760e68ecf5d2c1ac65041581d391f "https://codeload.github.com/powmachina/powmachina/tar.gz/$rev"
+tar_id=$(gzip -dc build/PowMachina-source-v1.0.2.tar.gz | { git get-tar-commit-id; cat >/dev/null; })
 [[ $tar_id = "$rev" ]]
 for file in build/powmachina-miner build/libpowm-cuda.so build/powmachinad; do
     echo "$file"

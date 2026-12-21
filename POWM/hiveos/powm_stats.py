@@ -9,7 +9,7 @@ import sys
 import time
 
 
-VERSION = '1.0.0_hive.2'
+VERSION = '1.0.2_hive.3'
 MAX_AGE = 75  # Two missed reports plus scheduling slack.
 TAIL = 128 * 1024
 STAMP = '%Y/%m/%d %H:%M:%S'

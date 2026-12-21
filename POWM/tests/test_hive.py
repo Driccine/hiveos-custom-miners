@@ -31,7 +31,7 @@ class Integration(unittest.TestCase):
         script = """
         set -eu
         CUSTOM_TEMPLATE="$1.%WORKER_NAME%"
-        WORKER_NAME=RingGPU01
+        WORKER_NAME=demoGPU01
         CUSTOM_CONFIG_FILENAME="$2"
         CUSTOM_URL="$3"
         CUSTOM_USER_CONFIG="--testnet --gpu-devices 0,2 --gpu-duty 85"
@@ -43,7 +43,7 @@ class Integration(unittest.TestCase):
         args = powm.miner_command([], cfg)
         self.assertEqual(args[1:3], ["--cpu=false", "--gpu=on"])
         self.assertEqual(args[5:], ["--gpu-duty", "85", "--gpu-devices", "0,2", "--testnet",
-                                    "--pool", T1, "--address", TEST, "--worker", "RingGPU01"])
+                                    "--pool", T1, "--address", TEST, "--worker", "demoGPU01"])
         self.assertTrue(os.path.isabs(args[4]))
         self.assertEqual(cfg["ids"], [0,2])
 
@@ -59,8 +59,8 @@ class Integration(unittest.TestCase):
             m = item["miner_config"]
             self.assertEqual(item["pool_urls"], [m["url"]])
             self.assertEqual(item["miner_alt"], m["miner"])
-            self.assertEqual(m["install_url"].split("/")[-1], "powm-1.0.0_hive.2.tar.gz")
-            cfg = powm.settings(m["template"].replace("%WAL%",addr),m["url"],m["user_config"],"Rig-P1")
+            self.assertEqual(m["install_url"].split("/")[-1], "powm-1.0.2_hive.3.tar.gz")
+            cfg = powm.settings(m["template"].replace("%WAL%",addr),m["url"],m["user_config"],"worker-test")
             args = powm.miner_command([],cfg)
             self.assertEqual("--testnet" in args, addr == TEST)
             self.assertEqual(cfg["local"],addr == MAIN)

@@ -38,7 +38,7 @@ python3 -B tests/test_gpu_map.py --make-stub "$tmp/mock"
     export CUSTOM_CONFIG_FILENAME CUSTOM_LOG_BASENAME
     CUSTOM_TEMPLATE='powm1qqqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0s0d04gz.test'
     CUSTOM_URL=stratum+tcp://node.example:7699
-    CUSTOM_USER_CONFIG='--gpu-devices 0,1 --low-la --wait-us 2000'
+    CUSTOM_USER_CONFIG='--gpu-devices 0,1 --low-la --batch-ms 120 --wait-us 2000'
     source ./h-config.sh
     export CUDA_VISIBLE_DEVICES=2,0 CUDA_DEVICE_ORDER=PCI_BUS_ID
     export LD_LIBRARY_PATH="$tmp/mock" PATH="$tmp/mock:$PATH"
@@ -50,5 +50,5 @@ python3 -B tests/test_gpu_map.py --make-stub "$tmp/mock"
     done
     grep -q '580' "$tmp/log.log"
 )
-cp Flight-Sheet-POWM-Mainnet.json build/PowMachina-source-v1.0.0.tar.gz dist/
-(cd dist && sha256sum "$archive" Flight-Sheet-POWM-Mainnet.json PowMachina-source-v1.0.0.tar.gz > SHA256SUMS && cat SHA256SUMS)
+cp tools/check-node.py tools/powm-watch.py Flight-Sheet-POWM-Mainnet.json build/PowMachina-source-v1.0.2.tar.gz dist/
+(cd dist && sha256sum "$archive" check-node.py powm-watch.py Flight-Sheet-POWM-Mainnet.json PowMachina-source-v1.0.2.tar.gz > SHA256SUMS && cat SHA256SUMS)

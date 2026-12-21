@@ -2,7 +2,7 @@ name: POWM HiveOS integration and experimental release
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: ['release/powm-v1.0.2-hive.3']
     paths: ['POWM/**', '.github/workflows/powm-release.yml']
 permissions:
   contents: read
@@ -35,7 +35,7 @@ jobs:
           retention-days: 7
   publish:
     needs: verify
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[release powm-v1.0.0-hive.2]')
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/powm-v1.0.2-hive.3' && contains(github.event.head_commit.message, '[release powm-v1.0.2-hive.3]')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -52,13 +52,13 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          tag=powm-v1.0.0-hive.2
+          tag=powm-v1.0.2-hive.3
           sha256sum -c SHA256SUMS
-          gh release create "$tag" powm-1.0.0_hive.2.tar.gz Flight-Sheet-POWM-Mainnet.json \
-            PowMachina-source-v1.0.0.tar.gz SHA256SUMS \
+          gh release create "$tag" powm-1.0.2_hive.3.tar.gz Flight-Sheet-POWM-Mainnet.json \
+            PowMachina-source-v1.0.2.tar.gz check-node.py powm-watch.py SHA256SUMS \
             --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title 'POWM · HiveOS NVIDIA 1.0.0_hive.2 · Expérimental' \
-            --notes 'Mainnet NVIDIA 580+ uniquement. Client officiel 1.0.0, module CUDA 12.9.1 expérimental facultatif avec --low-la, identification des cartes par UUID et bus PCI, suivi NVML, h-la.sh. Pour un serveur Stratum externe, régler les deux URL et retirer --local-node. Le testnet est terminé. Tests logiciels et Stratum local uniquement. Aucun gain ni aucune share publique validés. [Guide et sources](https://github.com/Driccine/hiveos-custom-miners/tree/powm-v1.0.0-hive.2/POWM).'
+            --title 'POWM · HiveOS NVIDIA 1.0.2_hive.3 · Expérimental' \
+            --notes 'Essai sur un rig NVIDIA 580+ avec le client officiel v1.0.2. Profil GPU de test `--low-la --batch-ms 120 --wait-us 2000`, attente adaptative par carte, comparaison locale via `./h-check.sh --compare all`. Avec un nœud distant, conserver les deux URL Stratum de sa fiche et retirer `--local-node`. La fiche publique utilise un nœud sur le rig. Les outils facultatifs check-node.py et powm-watch.py lisent le nœud Linux local. Tests logiciels, simulation des attentes et serveur Stratum en regtest. Mesures sur GPU physique et shares mainnet à valider. [Guide et sources](https://github.com/Driccine/hiveos-custom-miners/tree/powm-v1.0.2-hive.3/POWM).'
           mkdir check
           gh release download "$tag" --dir check
           cmp SHA256SUMS check/SHA256SUMS

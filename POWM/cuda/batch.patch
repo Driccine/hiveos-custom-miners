@@ -1,0 +1,60 @@
+--- a/src/tune.h
++++ b/src/tune.h
+@@ -40,8 +40,17 @@
+ #include <cstring>
+ #include <utility>
+ 
+-static const double PMH_TUNE_TARGET_S = 0.250;  // the aim for one launch
+-static const double PMH_TUNE_MAX_S = 0.500;     // the most a launch may take after tuning
++// Unset means the upstream tuning policy. Read once at plugin load.
++static inline unsigned pmh_hive_ms() {
++    const char *v = getenv("POWM_HIVE_BATCH_MS");
++    if (!v || !*v || strspn(v, "0123456789") != strlen(v)) return 0;
++    long ms = std::strtol(v, nullptr, 10);
++    return (ms >= 80 && ms <= 250) ? static_cast<unsigned>(ms) : 0;
++}
++static const unsigned PMH_HIVE_MS = pmh_hive_ms();
++static const double PMH_TUNE_TARGET_S = PMH_HIVE_MS ? PMH_HIVE_MS / 1000.0 : 0.250;
++static const double PMH_TUNE_MAX_S = PMH_HIVE_MS && PMH_HIVE_MS < 250
++    ? 1.5 * PMH_TUNE_TARGET_S : 0.500;
+ static const double PMH_TUNE_CLOSE = 0.03;      // finalists closer than this get two more rounds
+ static const int PMH_TUNE_FINALISTS = 2;
+ static const int PMH_TUNE_ROUNDS = 3;
+--- a/plugin/powm_cuda.cu
++++ b/plugin/powm_cuda.cu
+@@ -47,7 +47,7 @@
+     int tpb, blocks;
+     uint32_t per_thread;
+     bool epoch_ready, job_ready;
+-    unsigned wait_us;
++    unsigned wait_us, hint_us;
+     // special = the per-epoch kernels are loaded and used instead of the generic ones (POWM_NVRTC).
+     bool special;
+ #ifdef POWM_NVRTC
+@@ -311,6 +311,7 @@
+             return cudaStreamSynchronize(c->stream) == cudaSuccess;
+         },
+         [&](int tpb) { return smem_for(tpb) <= (size_t)p.sharedMemPerBlock; });
++    c->hint_us = 0;
+     c->tpb = g.tpb;
+     c->blocks = g.blocks;
+     c->per_thread = g.per_thread;
+@@ -385,10 +386,16 @@
+     // A transfer to a pageable host pointer can block even with cudaMemcpyAsync.
+     // Wait with interruptible sleeps *before* copying. Do not query the default
+     // stream: only this card's nonblocking stream determines readiness.
+-    cudaError_t done = powm_wait::until_ready(
++    using Clock = std::chrono::steady_clock;
++    const auto started = Clock::now();
++    auto elapsed = [&]() -> long long {
++        return std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - started).count();
++    };
++    cudaError_t done = powm_wait::adaptive(
+         [c]() { return cudaStreamQuery(c->stream); },
+-        powm_wait::sleep_us, cudaErrorNotReady, c->wait_us);
++        powm_wait::sleep_us, elapsed, cudaErrorNotReady, c->wait_us, c->hint_us);
+     TRY(done, "search stream");
++    c->hint_us = powm_wait::update_hint(c->hint_us, elapsed(), PMH_HIVE_MS * 1000);
+     uint32_t n = 0;
+     TRY(cudaMemcpyAsync(&n, c->count, 4, cudaMemcpyDeviceToHost, c->stream), "count");
+     TRY(cudaStreamSynchronize(c->stream), "sync");

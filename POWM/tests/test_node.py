@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test du vrai Stratum de powmachinad v1.0.0, sans wallet, GPU ni soumission."""
+"""Test du vrai Stratum de powmachinad v1.0.2, sans wallet, GPU ni soumission."""
 
 import hashlib
 import json
@@ -12,7 +12,7 @@ import unittest
 
 
 NODE = Path(__file__).resolve().parents[1] / "build" / "powmachinad"
-NODE_SHA256 = "14b763ce634983f5ac2f3a69b3d33e50bfa8446fb6538ea89b2d20c7b30acb89"
+NODE_SHA256 = "d1ce6dc86e612b41d6b408a92190d405e3a7d4c9feb9ae80acb910bc8cfa00ee"
 LOCAL = "127.0.0.1"
 
 # Bech32m, version 0, programme fictif de 32 octets nuls. Aucune clé.
@@ -64,7 +64,7 @@ class NodeIntegration(unittest.TestCase):
     def test_stratum_regtest(self):
         self.assertEqual(hashlib.sha256(NODE.read_bytes()).hexdigest(), NODE_SHA256)
         with tempfile.TemporaryDirectory(prefix="powm-regtest-") as tmp:
-            # La v1.0.0 affiche le port demandé même si on passe :0.
+            # La v1.0.2 affiche le port demandé même si on passe :0.
             with socket.socket() as sock:
                 sock.bind((LOCAL, 0))
                 endpoint = sock.getsockname()

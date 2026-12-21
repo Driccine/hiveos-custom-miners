@@ -37,8 +37,8 @@ class StatsTests(unittest.TestCase):
         return time.strftime(stats.STAMP, time.localtime(self.now - age)) + ' ' + message + '\n'
 
     def test_sparse_cards_and_units(self):
-        self.log.write_text(self.line('PowMachina miner 1.0.0', 500) + self.line(SPEED, 450) +
-                            self.line('PowMachina miner 1.0.0', 105) +
+        self.log.write_text(self.line('PowMachina miner 1.0.2', 500) + self.line(SPEED, 450) +
+                            self.line('PowMachina miner 1.0.2', 105) +
                             self.line(SPEED, 35) + self.line(SPEED.replace('17,', '18,'), 5))
         khs, raw = stats.read_stats(self.log).split(' ', 1)
         self.assertAlmostEqual(float(khs), 1542.085)
@@ -46,7 +46,7 @@ class StatsTests(unittest.TestCase):
         self.assertEqual(data['hs'], [1220000, 321540, 545])
         self.assertEqual(data['hs_units'], 'hs')
         self.assertEqual(data['algo'], 'MachinaHash-G')
-        self.assertEqual(data['ver'], '1.0.0_hive.2')
+        self.assertEqual(data['ver'], '1.0.2_hive.3')
         self.assertEqual(data['ar'], [18, 1])
         self.assertEqual(data['bus_numbers'], [1, 10, 43])
         self.assertEqual(data['temp'], [53, 59, 62])
@@ -55,7 +55,7 @@ class StatsTests(unittest.TestCase):
 
     def test_missing_stopped_restarted_or_truncated(self):
         self.assertEqual(stats.read_stats(self.log), '0 null')
-        for suffix in ('stopped — accepted 17, rejected 1, blocks 0', 'PowMachina miner 1.0.0',
+        for suffix in ('stopped — accepted 17, rejected 1, blocks 0', 'PowMachina miner 1.0.2',
                        'speed GPU0 10 kH/s | accepted 6, rejected'):
             self.log.write_text(self.line(SPEED) + self.line(suffix))
             self.assertEqual(stats.read_stats(self.log), '0 null')
@@ -77,7 +77,7 @@ class StatsTests(unittest.TestCase):
         self.smi.assert_not_called()
 
     def test_no_smi_preserves_report_and_real_zero(self):
-        self.log.write_text(self.line('PowMachina miner v1.0.0', 250) + 'x' * stats.TAIL + '\n' +
+        self.log.write_text(self.line('PowMachina miner v1.0.2', 250) + 'x' * stats.TAIL + '\n' +
                             self.line('speed GPU3 0 H/s | accepted 0, rejected 0, blocks 0'))
         data = stats.latest(self.log, self.now)
         self.assertEqual(data['hs'], [0])

@@ -120,7 +120,7 @@ class MappingTests(unittest.TestCase):
                 self.assertEqual(result['temp'], [51, 65])
                 self.assertEqual(result['fan'], [0, None])
                 self.assertEqual(result['ar'], [3, 0])
-                self.assertEqual(result['ver'], '1.0.0_hive.2')
+                self.assertEqual(result['ver'], '1.0.2_hive.3')
             sensor.assert_called_with([rows[0], rows[2]])
         self.smi.assert_called_once()
 

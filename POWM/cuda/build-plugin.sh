@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Called by build.sh after verifying the exact v1.0.0 source archive.
+# Called by build.sh after verifying the exact v1.0.2 source archive.
 set -euo pipefail
 mkdir -p build/cuda-pkgs
 cuda="$PWD/build/cuda-12.9.1"
@@ -12,7 +12,7 @@ done < cuda/redistrib.lock
 ln -sfn lib "$cuda/lib64"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-tar -xzf build/PowMachina-source-v1.0.0.tar.gz --no-same-owner -C "$tmp" --strip-components=1
+tar -xzf build/PowMachina-source-v1.0.2.tar.gz --no-same-owner -C "$tmp" --strip-components=1
 # Build against bookworm headers, including on hosts with glibc 2.41 math declarations.
 download_checked build/cuda-pkgs/libc-dev.deb 0218fc2befcd784c1b0c6292c0a137ce89fad054efaa579ad083bee0f2c01aae \
   "https://deb.debian.org/debian/pool/main/g/glibc/libc6-dev_2.36-9+deb12u14_amd64.deb"
@@ -20,6 +20,7 @@ dpkg-deb -x build/cuda-pkgs/libc-dev.deb "$tmp/sysroot"
 export CPLUS_INCLUDE_PATH="$tmp/sysroot/usr/include/x86_64-linux-gnu:$tmp/sysroot/usr/include"
 src="$tmp/machinahash-cuda"
 patch --batch --fuzz=0 -p1 -d "$src" < cuda/host-wait.patch
+patch --batch --fuzz=0 -p1 -d "$src" < cuda/batch.patch
 cp cuda/wait.hpp "$src/plugin/"
 output="$PWD/build/libpowm-la.so"
 (

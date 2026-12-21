@@ -1,4 +1,4 @@
-"""HiveOS adapter for the unmodified PowMachina v1.0.0 miner (lane G)."""
+"""HiveOS adapter for the unmodified PowMachina v1.0.2 miner (lane G)."""
 import argparse
 import hashlib
 import json
@@ -22,9 +22,9 @@ ROOT = Path(__file__).resolve().parent
 LOCAL = "stratum+tcp://127.0.0.1:7699"
 TEST_HOSTS = ("stratum-t1.powmachina.com", "stratum-t2.powmachina.com")
 DIGESTS = {
-    "powmachina-miner": "7071d3aa4c3d18f10ce616110ba7b7e51811c5fb7e1c315db1e62e24a1dddcc2",
-    "libpowm-cuda.so": "516f2d526fc0598193f724f350df035e2bffcc2e692567ae65452d7bbf140791",
-    "powmachinad": "14b763ce634983f5ac2f3a69b3d33e50bfa8446fb6538ea89b2d20c7b30acb89",
+    "powmachina-miner": "c1c07877c6d3319691716973bdf04e2b92810caff3c8a7ff2f18d0c7b624c748",
+    "libpowm-cuda.so": "448a7a14c597fe6c45dc04a2e51b0d136efc7a382ed1395bba8c98f55e5f4d22",
+    "powmachinad": "d1ce6dc86e612b41d6b408a92190d405e3a7d4c9feb9ae80acb910bc8cfa00ee",
 }
 
 
@@ -52,7 +52,7 @@ def check_address(addr, testnet):
 
 class Options(argparse.ArgumentParser):
     def error(self, message):
-        raise ValueError("Réglages acceptés : --testnet, --local-node, --gpu-devices 0,2, --gpu-duty 1 à 100, --low-la, --wait-us 500 à 4000.")
+        raise ValueError("Réglages acceptés : --testnet, --local-node, --gpu-devices 0,2, --gpu-duty 1 à 100, --low-la, --wait-us 500 à 4000, --batch-ms 80 à 250.")
 
 
 def devices(value):
@@ -77,11 +77,14 @@ def settings(template, pool, extra, rig):
     parser.add_argument("--gpu-duty", default=100, type=int)
     parser.add_argument("--low-la", action="store_true")
     parser.add_argument("--wait-us", type=int)
+    parser.add_argument("--batch-ms", type=int)
     flags = parser.parse_args(shlex.split(extra))
     if not 1 <= flags.gpu_duty <= 100:
         raise ValueError("Utiliser --gpu-duty de 1 à 100.")
     if flags.wait_us is not None and (not flags.low_la or not 500 <= flags.wait_us <= 4000):
         raise ValueError("--wait-us requiert --low-la et une valeur de 500 à 4000 µs.")
+    if flags.batch_ms is not None and (not flags.low_la or not 80 <= flags.batch_ms <= 250):
+        raise ValueError("--batch-ms requiert --low-la et une valeur de 80 à 250 ms.")
     ids = devices(flags.gpu_devices)
     addr, _, worker = template.strip().partition(".")
     check_address(addr, flags.testnet)
@@ -106,7 +109,7 @@ def settings(template, pool, extra, rig):
         raise ValueError("Réseau et port POWM incohérents.")
     return dict(address=addr, worker=worker, pool=pool, ids=ids, duty=flags.gpu_duty,
                 testnet=flags.testnet, local=flags.local_node,
-                low_la=flags.low_la, wait_us=flags.wait_us or 2000)
+                low_la=flags.low_la, wait_us=flags.wait_us or 2000, batch_ms=flags.batch_ms)
 
 
 def save_config(path):
@@ -148,7 +151,7 @@ def verify(local, low_la=False):
         item = ROOT / name
         if item.is_symlink() or hashlib.sha256(item.read_bytes()).hexdigest() != digest:
             raise RuntimeError("Échec du contrôle SHA-256 de " + name)
-    print("POWM | binaires officiels v1.0.0 vérifiés")
+    print("POWM | binaires officiels v1.0.2 vérifiés")
     if low_la:
         plugin = ROOT / "libpowm-la.so"
         wanted = (ROOT / "low-la.sha256").read_text().strip()
@@ -170,7 +173,8 @@ def gpus(ids, publish=False):
     return selected
 
 
-def tune(low_la, wait_us):
+def tune(low_la, wait_us, batch_ms=None):
+    os.environ.pop("POWM_HIVE_BATCH_MS", None)
     if not low_la:
         return
     # Limit the Go scheduler, not the number of GPU contexts or the rig's CPU affinity.
@@ -181,7 +185,10 @@ def tune(low_la, wait_us):
     os.environ["GOMAXPROCS"] = str(max(1, cap))
     os.environ["POWM_GPU_WAIT"] = "blocking"
     os.environ["POWM_HIVE_WAIT_US"] = str(wait_us)
-    print("POWM | Low LA | attente CUDA jusqu’à {} µs par pause | GOMAXPROCS={}".format(
+    if batch_ms is not None:
+        os.environ["POWM_HIVE_BATCH_MS"] = str(batch_ms)
+        print("POWM | CUDA | cible {} ms | attente adaptative par GPU".format(batch_ms))
+    print("POWM | Low LA | sondage CUDA jusqu’à {} µs | GOMAXPROCS={}".format(
         wait_us, os.environ["GOMAXPROCS"]))
 
 
@@ -206,11 +213,35 @@ def benchmark(prefix, ids, expected, low_la=False):
     result = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, timeout=300, universal_newlines=True)
     print(result.stdout)
-    rows = re.findall(r"benchmark GPU (\d+) .* \(lane G\): ([0-9.]+) [kM]?H/s", result.stdout)
-    good = {int(i) for i, speed in rows if float(speed) > 0}
+    rows = re.findall(r"benchmark GPU (\d+) .* \(lane G\): ([0-9.]+) ([kM]?)H/s", result.stdout)
+    scale = {"": 1.0, "k": 1e3, "M": 1e6}
+    rates = {int(i): float(speed) * scale[unit] for i, speed, unit in rows if float(speed) > 0}
+    good = set(rates)
     if result.returncode or good != set(expected):
         raise RuntimeError("Benchmark incomplet. GPU avec un débit positif : {}".format(sorted(good)))
     print("POWM | benchmark validé sur chaque GPU demandé.")
+    return rates
+
+
+def compare(prefix, ids):
+    # A/B/B/A gives both profiles the same average position during warm-up.
+    # Run each sample in its own child so that the plugin reads its own target.
+    samples = {"A": [], "B": []}
+    for letter in "ABBA":
+        target = 120 if letter == "B" else None
+        print("POWM | {} | {}".format(letter, "120 ms adaptatif" if target else "Low LA classique 250 ms"))
+        tune(True, 2000, target)
+        samples[letter].append(benchmark(prefix, ids, ids, True))
+    def mean(group, gpu):
+        return sum(m[gpu] for m in samples[group]) / len(samples[group])
+    a, b = [sum(mean(letter, i) for i in ids) for letter in "AB"]
+    for i in ids:
+        print("POWM | GPU {} | A {:.2f} kH/s | B {:.2f} kH/s | {:+.2f} %".format(
+            i, mean("A", i)/1e3, mean("B", i)/1e3, 100*(mean("B", i)/mean("A", i)-1)))
+    print("POWM | Total | A {:.3f} MH/s | B {:.3f} MH/s | {:+.2f} %".format(
+        a/1e6, b/1e6, 100*(b/a-1)))
+    print("POWM | Mesure locale du débit brut. Aucun changement de configuration.")
+    return a, b
 
 
 def stop(p):
@@ -271,16 +302,19 @@ def main(action, arg):
     if action == "config":
         save_config(Path(arg))
         return 0
-    bench = action in ("benchmark", "benchmark-la")
+    bench = action in ("benchmark", "benchmark-la", "compare")
     cfg = None if bench else load_config(Path(arg))
-    low_la = cfg["low_la"] if cfg else action == "benchmark-la"
+    low_la = cfg["low_la"] if cfg else action in ("benchmark-la", "compare")
     ids = cfg["ids"] if cfg else devices(arg)
     verify(bool(cfg and cfg["local"]), low_la)
     expected = gpus(ids, action == "run")
-    tune(low_la, cfg["wait_us"] if cfg else 2000)
+    tune(low_la, cfg["wait_us"] if cfg else 2000, cfg["batch_ms"] if cfg else None)
     prefix = runtime.prefix()
     if prefix:
         print("POWM | bibliothèques privées, système inchangé")
+    if action == "compare":
+        compare(prefix, expected)
+        return 0
     if bench:
         benchmark(prefix, expected, expected, low_la)
         return 0

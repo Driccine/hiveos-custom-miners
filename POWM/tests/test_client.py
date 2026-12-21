@@ -1,4 +1,4 @@
-"""Client v1.0.0 réel, Stratum local et cartes fictives. Aucun job ni calcul."""
+"""Client v1.0.2 réel, Stratum local et cartes fictives. Aucun job ni calcul."""
 import hashlib
 import json
 from pathlib import Path
@@ -11,7 +11,7 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 MINER = HERE.parent / "build" / "powmachina-miner"
-SHA256 = "7071d3aa4c3d18f10ce616110ba7b7e51811c5fb7e1c315db1e62e24a1dddcc2"
+SHA256 = "c1c07877c6d3319691716973bdf04e2b92810caff3c8a7ff2f18d0c7b624c748"
 ADDRESSES = {"testnet": "tpowm1" + "q" * 53 + "ecs50s",
              "mainnet": "powm1" + "q" * 53 + "xeyhgm"}
 

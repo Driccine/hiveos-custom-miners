@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# POWM v1.0.0, serveur Stratum privé sur le nœud Linux existant.
+# POWM v1.0.2, serveur Stratum privé sur le nœud Linux existant.
 # bash stratum.sh on|check|status|off IP_PRIVEE ADRESSE_PUBLIQUE_POWM
 # Conserver la même IP et la même adresse pour le retour en mode initial.
 set -eu
@@ -40,7 +40,7 @@ def valid_address(text):
 
 if not valid_address(PAYOUT):
     sys.exit('Adresse de réception POWM mainnet incorrecte. Ne pas fournir de clé privée.')
-SHA = "14b763ce634983f5ac2f3a69b3d33e50bfa8446fb6538ea89b2d20c7b30acb89"
+SHA = "d1ce6dc86e612b41d6b408a92190d405e3a7d4c9feb9ae80acb910bc8cfa00ee"
 BASE = Path.home() / ".powmachina"
 BIN = BASE / "powmachinad"
 CHAIN = BASE / "chain"
@@ -64,7 +64,7 @@ def check_bin():
                 and not (st.st_mode & 0o022), "Vérifier propriétaire et droits de " + str(obj))
     require(BIN.is_file() and os.access(str(BIN), os.X_OK)
             and hashlib.sha256(BIN.read_bytes()).hexdigest() == SHA,
-            "Le nœud diffère de la version Linux officielle v1.0.0 ou n’est pas exécutable.")
+            "Le nœud diffère de la version Linux officielle v1.0.2 ou n’est pas exécutable.")
 
 def memory():
     fields = {line.split(':')[0]: int(line.split()[1]) * 1024
@@ -236,9 +236,11 @@ def main():
             print("RAM limitée • essai seulement. Prévoir 12 Gio ou plus avant le prochain changement d’époque.")
         print("Le port TCP 7699 est destiné au réseau privé de confiance. Ne pas le rediriger sur Internet.")
         with socket.socket() as test:
+            test.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             test.bind(LAN)
     if not p:
         with socket.socket() as test:
+            test.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             test.bind(RPC)
     if mode == 'check':
         print("Contrôles préalables OK. Aucun changement.")

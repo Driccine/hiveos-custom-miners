@@ -16,7 +16,7 @@
         "algo": "MachinaHash-G",
         "miner": "powm",
         "template": "%WAL%.%WORKER_NAME%",
-        "install_url": "https://github.com/Driccine/hiveos-custom-miners/releases/download/powm-v1.0.0-hive.2/powm-1.0.0_hive.2.tar.gz",
+        "install_url": "https://github.com/Driccine/hiveos-custom-miners/releases/download/powm-v1.0.2-hive.3/powm-1.0.2_hive.3.tar.gz",
         "user_config": "--testnet",
         "pass": "x"
       },
