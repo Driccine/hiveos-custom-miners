@@ -1,6 +1,6 @@
 # Z0 · QPoW pour HiveOS NVIDIA
 
-Version expérimentale **1.0.0_hive.3** pour Linux x86-64. [Télécharger la Flight Sheet](https://github.com/Driccine/hiveos-custom-miners/releases/download/z0-v1.0.0-hive.3/Flight-Sheet-Z0.json) · [Archive et empreintes](https://github.com/Driccine/hiveos-custom-miners/releases/tag/z0-v1.0.0-hive.3)
+Dernière version référencée par le dépôt : **1.0.0_hive.3** pour Linux x86-64. La branche de test prépare **1.0.0_hive.4** (non publiée). [Télécharger la Flight Sheet](https://github.com/Driccine/hiveos-custom-miners/releases/download/z0-v1.0.0-hive.3/Flight-Sheet-Z0.json) · [Archive et empreintes](https://github.com/Driccine/hiveos-custom-miners/releases/tag/z0-v1.0.0-hive.3)
 
 ## Installation sur un rig
 
@@ -59,3 +59,75 @@ bash Z0/package.sh build-z0 dist-z0
 Le fichier BUILD.txt indique les dépendances et l’empreinte du binaire. La publication inclut le code source amont modifié, les notices et SHA256SUMS. Les scripts HiveOS sont dans ce dossier au même tag. Pour vérifier tous les fichiers téléchargés ensemble, exécute `sha256sum -c SHA256SUMS`.
 
 Les tests couvrent les échanges avec une pool locale simulée, les changements de jobs, la reconnexion, les compteurs, le refus des configurations incorrectes, l’arrêt et la structure de l’archive. La machine de compilation n’a pas de GPU NVIDIA. Le démarrage réel sous HiveOS, le classement physique des cartes, la connexion QUIC au mainnet et les shares créditées restent à confirmer sur le rig.
+
+## Candidat hive.4 — Low LA et MinerOS (avant publication)
+
+La Flight Sheet de cette branche cible un **asset futur** : ne pas l’appliquer
+avant que le package soit construit et vérifié. Pour un essai sur hive.3 déjà
+installé, conserver son URL et utiliser les arguments
+`--engine cuda --gpu-throttle-ms 2` (sans changer de pilote).
+
+- Sur un rig de 2 à 4 CPU logiques disponibles, le lanceur limite le runtime
+  réseau Tokio à un thread. Chaque GPU conserve son worker dédié. Le moteur
+  CUDA amont utilise déjà la synchronisation bloquante.
+- Le profil propose une pause de 2 ms entre les lancements GPU. La valeur peut
+  être modifiée à 0, 5 ou 10 ms pour un essai comparatif ; une pause trop longue
+  réduit le hashrate. Aucun objectif de LA n’est garanti.
+- Aucun changement des kernels, des pilotes, des fréquences ou de la puissance.
+- Le profil CUDA ne bascule pas au CPU. Driver NVIDIA >= 580, NVRTC 12.x/13.x
+  accessible à l’éditeur de liens, Python >= 3.8 et GLIBC >= 2.31 pour notre
+  binaire recompilé (à vérifier dans BUILD.txt). Ubuntu 20.04/22.04/24.04 x86-64
+  selon les prérequis MinerOS et le pilote effectivement installé.
+- HTTPS/TLS 443 pour la découverte puis QUIC/UDP sur le port annoncé (pas de
+  Stratum). Ne pas figer 7777 ni 9933. Vérifier la connexion et les shares
+  sur le rig avant de généraliser.
+
+### Fiche MinerOS (saisie manuelle)
+
+Après validation de l’archive hive.4, dans MinerOS, choisir cette archive Linux,
+le mineur z0-miner, la version 1.0.0_hive.4 et le chemin relatif
+`z0-miner/mineros-run.py`. Enregistrer le Worker ID public z0w… comme wallet
+et `https://pool.z0.network` comme pool. Arguments (un par ligne) :
+
+```text
+--wallet
+{wallet}
+--rig
+{rig}
+--pool-site
+{pool}
+--gpu-throttle-ms
+2
+```
+
+L'adaptateur sélectionne explicitement les UUID NVIDIA dans CUDA_VISIBLE_DEVICES.
+Il publie dans MINEROS_STATS le débit total, les shares du rig et les débits
+par UUID si le nombre de compteurs concorde. Aucune répartition artificielle
+des shares par carte. Une liste d'UUID explicite peut être fournie via
+`--gpu-uuids` (UUID complets séparés par des virgules), jamais avec des indices
+supposés équivalents. Le chemin de statistiques est fourni par l'agent MinerOS.
+Ce profil ne modifie pas le dashboard Windows ni son agent.
+
+### Test A/B sur RingGPU01 (2 CPU, 5 RTX 2080 Ti)
+
+Avant de commencer, noter le pilote et le LA au repos. Faire les tests sur un seul
+rig, sans autre mineur simultané. Pour chaque valeur 0, 2, 5 et éventuellement
+10 ms, attendre 15 minutes après démarrage et relever à intervalles réguliers :
+
+```bash
+uptime
+vmstat 1 5
+ps -eLo pid,tid,stat,pcpu,wchan:25,comm --sort=-pcpu | head -25
+nvidia-smi --query-gpu=index,uuid,utilization.gpu,power.draw,temperature.gpu --format=csv
+```
+
+Comparer LA1/LA5/LA15, utilisation CPU, débit par GPU, shares acceptées/rejetées
+et puissance. Cible LA5 <= 3 avec une perte de débit <= 5 % par rapport à la
+configuration de référence, sans GPU absent ni hausse anormale des rejets.
+Le LA Linux inclut les tâches en attente non interruptible ; un throttle seul
+ne corrige pas toutes les causes de LA élevé. Si aucune mesure ne satisfait
+les critères, ne pas promouvoir le candidat stable.
+
+État de validation : tests Python et syntaxe Bash hors ligne réussis ;
+compilation du candidat, archive réelle, lancement CUDA, assertions de
+correspondance physique, connexion QUIC publique et shares non vérifiés.
