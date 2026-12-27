@@ -1,0 +1,61 @@
+name: ATHO HiveOS and VM node
+on:
+  push:
+    branches: ['release/atho-v1.0.1-hive.1']
+    paths: ['ATHO/**', '.github/workflows/atho-release.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Validate HiveOS hooks and private VM link offline
+        run: |
+          set -euo pipefail
+          for script in ATHO/{*.sh,hiveos/h-*.sh,vm/*.sh}; do bash -n "$script"; done
+          python3 -B -m unittest discover -s ATHO/tests -v
+      - name: Verify source and build x86-64 OpenCL package
+        run: bash ATHO/build.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: atho-hiveos
+          path: ATHO/dist/*
+          retention-days: 7
+          if-no-files-found: error
+  publish:
+    needs: verify
+    if: github.repository == 'Driccine/hiveos-custom-miners' && contains(github.event.head_commit.message, '[release atho-v1.0.1-hive.1]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: atho-hiveos
+          path: files
+      - name: Create prerelease and recheck public downloads
+        working-directory: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=atho-v1.0.1-hive.1
+          asset=athosolo-1.0.1_hive.1.tar.gz
+          sha256sum -c SHA256SUMS
+          gh release create "$tag" "$asset" Flight-Sheet-ATHO-VM.json Flight-Sheet-ATHO.json install-vm.sh SHA256SUMS \
+            --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title 'ATHO · HiveOS et nœud Ubuntu · 1.0.1_hive.1' \
+            --notes 'Minage solo sur le premier GPU NVIDIA OpenCL. Choisir la fiche VM après installation du nœud et du profil privé. La fiche locale démarre un nœud sur le rig. Base Atho Core v1.0.1 modifiée pour désactiver le repli CPU en mode GPU et mesurer le débit. Tests hors ligne. À valider sur matériel et réseau réels. [Guide et sources](https://github.com/Driccine/hiveos-custom-miners/tree/atho-v1.0.1-hive.1/ATHO).'
+          mkdir check
+          for name in "$asset" Flight-Sheet-ATHO-VM.json Flight-Sheet-ATHO.json install-vm.sh SHA256SUMS; do
+            curl -fsSL --retry 5 --retry-all-errors --max-time 120 \
+              "https://github.com/$GH_REPO/releases/download/$tag/$name" -o "check/$name"
+          done
+          cmp SHA256SUMS check/SHA256SUMS
+          (cd check && sha256sum -c SHA256SUMS)

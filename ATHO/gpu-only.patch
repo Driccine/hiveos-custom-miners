@@ -1,0 +1,53 @@
+--- a/crates/atho-node/src/mining_backend.rs
++++ b/crates/atho-node/src/mining_backend.rs
+@@ -1,5 +1,6 @@
+ // SPDX-License-Identifier: Apache-2.0
+ // Copyright (c) Atho contributors
++// Modified for athosolo 1.0.1_hive.1: enforce GPU selection and report completed work.
+ 
+ //! Mining backend selection and CPU/GPU fallback policy.
+ use crate::miner::{Miner, MiningInterrupted};
+@@ -419,6 +420,12 @@
+         stop_requested: Arc<AtomicBool>,
+         fallback_reason: Option<String>,
+     ) -> Result<MiningReport, MiningBackendError> {
++        if self.backend == MiningBackendKind::Gpu {
++            let why = fallback_reason.as_deref().unwrap_or("GPU unavailable");
++            return Err(MiningBackendError::Message(format!(
++                "athosolo: CPU mining disabled. {}", why.trim_end_matches("; using CPU")
++            )));
++        }
+         let miner = Miner::new(self.cores);
+         let block = miner
+             .solve_block_with_cancel(template.block, stop_requested)
+@@ -525,6 +532,22 @@
+     }
+ }
+ 
++// Single GPU, one counter across template changes. Only completed, non-winning
++// batches are tallied. No inputs or results of the proof of work are altered.
++#[cfg(feature = "gpu-native")]
++fn hive_completed_batch(size: u64, started: Instant) {
++    use std::sync::Mutex;
++    static SAMPLE: OnceLock<Mutex<(Instant, u64)>> = OnceLock::new();
++    let meter = SAMPLE.get_or_init(|| Mutex::new((started, 0)));
++    let mut sample = meter.lock().unwrap_or_else(|e| e.into_inner());
++    sample.1 = sample.1.saturating_add(size);
++    let elapsed = sample.0.elapsed().as_millis();
++    if elapsed >= 5_000 {
++        println!("hive_hs={}", u128::from(sample.1) * 1_000 / elapsed);
++        *sample = (Instant::now(), 0);
++    }
++}
++
+ impl NativeGpuConfig {
+     fn from_env() -> Self {
+         let kernel_path = std::env::var("ATHO_GPU_KERNEL_PATH")
+@@ -625,6 +648,7 @@
+                         return Ok(block);
+                     }
+                     Ok(None) => {
++                        hive_completed_batch(batch_size, batch_started);
+                         start_nonce = start_nonce.checked_add(batch_size).ok_or_else(|| {
+                             MiningBackendError::coded(
+                                 MINE_GPU_NONCE_OVERFLOW.code.as_str(),

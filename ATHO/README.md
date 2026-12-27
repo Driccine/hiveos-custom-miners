@@ -1,0 +1,56 @@
+# ATHO · HiveOS et nœud Ubuntu
+
+Version expérimentale 1.0.1_hive.1, x86-64, Python 3.8 ou plus récent, glibc 2.31 ou ultérieure, pilote NVIDIA avec OpenCL opérationnel sur le rig. Cette distribution communautaire utilise Atho Core 1.0.1 et le premier GPU renvoyé par OpenCL. Si ce GPU est indisponible ou d'une autre marque, le lancement échoue. Le processeur assure toujours les tâches du système et du nœud.
+
+**Un seul rig, un seul GPU.** Deux mineurs connectés au même nœud avec ce profil risquent de refaire le même travail. Sur un rig à plusieurs GPU, la fiche remplace la fiche active et les autres cartes peuvent rester inactives. Le minage solo ne produit aucune share de pool. Seul un bloc accepté donne droit à une récompense, avec 200 confirmations de maturité. Utiliser une adresse de réception dédiée et garder les mots de récupération hors du rig et de la VM.
+
+## Nœud dans une VM Ubuntu
+
+1. Utiliser Ubuntu 20.04 ou plus récent, sur un réseau privé commun au rig et à la VM. Réserver son IPv4 privée. Contrôler l'espace libre pour la croissance de la chaîne. Le nœud a besoin de connexions sortantes. Il ne faut publier aucun port sur Internet.
+2. Sur la VM, avec le compte habituel disposant de sudo, télécharger le script et contrôler son empreinte publiée dans la [préversion](https://github.com/Driccine/hiveos-custom-miners/releases/tag/atho-v1.0.1-hive.1). Lire le script puis le lancer avec Bash.
+
+```bash
+base=https://github.com/Driccine/hiveos-custom-miners/releases/download/atho-v1.0.1-hive.1
+mkdir -p "$HOME/atho-setup" && cd "$HOME/atho-setup" || exit 1
+curl -fLSs "$base/install-vm.sh" -o install-vm.sh && curl -fLSs "$base/SHA256SUMS" -o SHA256SUMS && grep -E '  install-vm.sh$' SHA256SUMS | sha256sum -c -
+```
+
+```bash
+bash install-vm.sh
+```
+
+3. Saisir uniquement l'adresse **publique** ATHO mainnet, 53 caractères commençant par A. En cas de plusieurs interfaces, passer aussi `--ip` suivi de l'IPv4 privée de la VM. L'installation crée le compte système atho-vm, les services atho-node et atho-bridge, un répertoire /opt/atho-vm et un stockage séparé /var/lib/atho-vm. Elle peut installer le chargeur OpenCL si une bibliothèque le réclame. Elle refuse d'écraser une installation existante. Les certificats sont générés sur place pour ce premier rig. Le fichier privé ~/atho-rig.json contient la clé du client TLS. Le conserver confidentiel. Les certificats client et serveur durent 825 jours. Prévoir un renouvellement avant expiration ou en cas de changement d'IP.
+4. Sur le rig, dans un shell root, remplacer UTILISATEUR et IP_VM par le compte Ubuntu et l'IPv4 du serveur. Vérifier l'empreinte SSH de la VM lors du premier accès. En cas de pare-feu, autoriser TCP 19011 seulement depuis le rig vers l'IP de la VM. Le script ne modifie aucune règle.
+
+```bash
+umask 077
+install -d -m 700 /etc/athosolo && test ! -e /etc/athosolo/rig.json && scp UTILISATEUR@IP_VM:atho-rig.json /etc/athosolo/rig.json && chmod 600 /etc/athosolo/rig.json
+```
+
+5. Dans HiveOS, ajouter le coin ATHO si nécessaire et le wallet avec exactement la même adresse. Importer **Flight-Sheet-ATHO-VM.json**, sélectionner le wallet et conserver `%WAL%` seul, l'URL locale `127.0.0.1:19010` et le paramètre `--vm`. Vérifier le nom athosolo et l'URL de l'archive dans Custom. Appliquer à un seul rig de test. L'IP de la VM vient du profil privé. Ne jamais coller ce fichier dans la fiche.
+
+Le RPC administratif reste sur 127.0.0.1:9010 dans la VM. La passerelle du rig sur 127.0.0.1:19010 se connecte au port 19011 de l'IP privée de la VM par TLS mutuel. La passerelle limite les appels au statut du nœud, au travail de minage, à la soumission d'un bloc et au réglage de la seule adresse enregistrée. Le cookie du nœud reste sur la VM. L'adresse publique sert de marqueur de cohérence. L'authentification réseau repose sur les certificats. Arrêter la fiche laisse le nœud en service.
+
+## Contrôles
+
+Sur la VM, vérifier les services puis chercher `network=atho-mainnet`, `chain_synced=true`, des pairs et une hauteur positive qui progresse.
+
+```bash
+systemctl is-active atho-node atho-bridge
+sudo -u atho-vm /opt/atho-vm/athod status --network mainnet --rpc-addr 127.0.0.1:9010 --data-dir /var/lib/atho-vm/data
+sudo journalctl -u atho-node -u atho-bridge -n 40 --no-pager
+```
+
+Sur le rig, consulter `miner` ou `tail -f /var/log/miner/custom/athosolo.log`. Le GPU attend la synchronisation du nœud. Un échantillon de débit mesure les lots terminés sans solution sur au moins cinq secondes. Il expire après 25 secondes. Une ligne `block_mined` signale un bloc soumis avec succès. Vérifier sa présence et sa maturité sur [l'explorateur](https://atho.io/explore/). Le watchdog de hashrate peut se déclencher pendant une synchronisation prolongée. Attendre la synchronisation de la VM avant d'appliquer la fiche.
+
+Pour revenir à la situation initiale, restaurer la précédente fiche HiveOS. Puis, si le nœud doit rester arrêté, exécuter `sudo systemctl disable --now atho-bridge atho-node` sur Ubuntu. Les données restent en place.
+
+## Variante sans VM
+
+**Flight-Sheet-ATHO.json** démarre son propre nœud sur le rig avec stockage dans /var/lib/athosolo. Elle requiert le RPC 127.0.0.1:9010 disponible, le champ d'arguments vide et aucune passerelle. Choisir une seule variante.
+
+## Provenance et limites
+
+- [Atho Core 1.0.1](https://github.com/Atho-Labs/Atho-Core/releases/tag/v1.0.1), commit 4983bd447d2076f195f9e55b595fab81c9eafbbb, Apache-2.0, Copyright (c) Atho contributors. Archive officielle atho-v1.0.1-source.tar.gz, SHA-256 `ec55ecbd2248eaebfc188b1b591d08d6b66f62416f5a37ab074714546f011aa3`. La vérification de l'empreinte contrôle l'intégrité de la source. Vérifier également l'identité de son éditeur de façon indépendante.
+- Le correctif gpu-only.patch modifie le contrôleur Rust. Il empêche le repli en minage CPU lorsque le GPU est imposé et ajoute un compteur de débit. Le noyau OpenCL et les règles de validation restent ceux d'Atho. Aucun frais ajouté par l'adaptateur.
+- Pour reconstruire, utiliser Linux x86-64, Docker, rustup, Python 3, OpenSSL, patch, jq, binutils et curl. À la racine du dépôt, exécuter `python3 -B -m unittest discover -s ATHO/tests -v` puis `bash ATHO/build.sh`. Le compilateur est Rust 1.95.0. Les empreintes de distribution figurent dans SHA256SUMS. Les tests utilisent des processus simulés et des certificats temporaires en local. L'import depuis le panneau HiveOS, le matériel NVIDIA, la synchronisation réelle et l'acceptation d'un bloc restent à valider sur le site.
