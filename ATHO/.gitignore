@@ -3,3 +3,7 @@ dist/
 __pycache__/
 wallet.txt
 rate.txt
+rate.json
+vm-mode
+.runtime.lock
+rig.json

@@ -22,6 +22,13 @@ root=${roots[0]%/crates/atho-node/src/mining_backend.rs}
  grep -q 'channel = "1.95.0"' rust-toolchain.toml
  patch --batch --fuzz=0 -p1
 ) < gpu-only.patch
+(
+ cd "$root"
+ echo '428db22bb5c717c1da88bf574528f2547643c84bc919c04af8e30b522b4216f9  crates/atho-node/native/gpu/gpu_miner.cpp' | sha256sum -c -
+ patch --batch --fuzz=0 -p1
+) < pci.patch
+install -m 644 work_slot.rs "$root/crates/atho-node/src/"
+
 
 rustup toolchain install 1.95.0 --profile minimal --no-self-update
 rust=$(dirname "$(dirname "$(rustup which --toolchain 1.95.0 rustc)")")
@@ -43,7 +50,7 @@ for bin in athod atho-mine atho-cli; do
 done
 bash package.sh "$work/out"
 mkdir "$work/pkg"
-tar -xzf dist/athosolo-1.0.1_hive.1.tar.gz -C "$work/pkg"
+tar -xzf dist/athosolo-1.0.1_hive.2.tar.gz -C "$work/pkg"
 vectors=tests/vectors/dual_signature_addresses_v1.json
 if [[ -f $root/$vectors ]]; then
   cp "$root/$vectors" "$work/vectors.json"

@@ -6,20 +6,22 @@ mkdir -p build dist
 w=$(mktemp -d "$PWD/build/pack.XXXXXXXX")
 trap 'rm -rf -- "$w"' EXIT
 pkg="$w/athosolo"
-asset=athosolo-1.0.1_hive.1.tar.gz
+asset=athosolo-1.0.1_hive.2.tar.gz
 mkdir -p "$pkg"
 cp -R "$out/bin" "$out/licenses" "$out/LICENSE" "$out/Cargo.lock" "$pkg/"
 install -m 755 hiveos/h-*.sh "$pkg/"
-install -m 644 hiveos/{bridge.py,runtime.py,h-manifest.conf} gpu-only.patch README.md "$pkg/"
+install -m 644 hiveos/{bridge.py,runtime.py,h-manifest.conf} gpu-only.patch pci.patch work_slot.rs README.md "$pkg/"
+python3 -B vm/pack_pair.py "$pkg"
+bash -n "$pkg/h-pair.sh"
 for file in athod atho-cli atho-mine; do test -x "$pkg/bin/$file"; done
 test -s "$pkg/bin/sha3_384.cl"
 for fs in Flight-Sheet-ATHO*.json; do
-    jq -e --arg url "https://github.com/Driccine/hiveos-custom-miners/releases/download/atho-v1.0.1-hive.1/$asset" '
+    jq -e --arg url "https://github.com/Driccine/hiveos-custom-miners/releases/download/atho-v1.0.1-hive.2/$asset" '
         .items | length == 1 and (.[0] | .coin == "ATHO" and .miner == "custom"
         and .miner_alt == "athosolo" and .pool == null
         and .pool_urls == [.miner_config.url] and (.miner_config |
             .miner == "athosolo" and .install_url == $url and .template == "%WAL%"
-            and ((.user_config == "--vm" and .url == "127.0.0.1:19010") or
+            and ((.user_config == "--vm --rig auto" and .url == "127.0.0.1:19010") or
                  (.user_config == "" and .url == "127.0.0.1:9010"))))' "$fs"
     cp "$fs" dist/
 done

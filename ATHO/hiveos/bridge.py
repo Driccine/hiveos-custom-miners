@@ -66,8 +66,8 @@ def send(sock, data):
     sock.sendall(data)
 
 
-def node_request(data, wallet, cookie):
-    """Only reconstruct allowed requests. The private node cookie stays on the VM."""
+def allowed_method(data, wallet):
+    """Validate the payout marker before using a read cache or contacting the node."""
     value = json.loads(data)
     if not isinstance(value, dict) or set(value) != {"Authenticated"}:
         raise ValueError("Format de requête inattendu.")
@@ -86,10 +86,74 @@ def node_request(data, wallet, cookie):
         request = {"SubmitBlock": method["SubmitBlock"]}
     else:
         raise ValueError("Opération interdite sur la passerelle.")
+    return request
+
+
+def node_request(data, wallet, cookie):
+    """Only reconstruct allowed requests. The private node cookie stays on the VM."""
+    request = allowed_method(data, wallet)
     if not re.fullmatch(r"[0-9a-f]{64}", cookie):
         raise ValueError("Cookie local absent ou invalide.")
     return json.dumps({"Authenticated": {"username": "__cookie__", "password": cookie,
                                          "request": request}}, separators=(",", ":"), allow_nan=False).encode()
+
+
+class RigForwarder:
+    """One lane for ordinary RPCs and one reserved for submitting blocks."""
+    reads = {"GetNodeStatus": (0.150, b'{"NodeStatus":'),
+             "GetBlockTemplate": (0.100, b'{"BlockTemplate":')}
+
+    def __init__(self, remote, tls, wallet):
+        self.remote, self.tls, self.wallet = remote, tls, wallet
+        self.ordinary = threading.Lock()
+        self.submit = threading.Lock()
+        self.state = threading.Condition()
+        self.submitting = False
+        self.epoch = 0
+        self.cache = {}
+
+    def exchange(self, data):
+        with socket.create_connection((self.remote, LAN_PORT), timeout=3) as raw:
+            with self.tls.wrap_socket(raw, server_hostname=self.remote) as peer:
+                send(peer, data)
+                return receive(peer)
+
+    def forward(self, data):
+        method = allowed_method(data, self.wallet)
+        if isinstance(method, dict) and "SubmitBlock" in method:
+            # A slow status poll cannot delay a submission. Invalidate even on
+            # transport failure, when the node may already have accepted it.
+            with self.submit:
+                with self.state:
+                    self.submitting = True
+                    self.epoch += 1
+                    self.cache.clear()
+                try:
+                    return self.exchange(data)
+                finally:
+                    with self.state:
+                        self.submitting = False
+                        self.state.notify_all()
+
+        with self.ordinary:
+            with self.state:
+                if not self.state.wait_for(lambda: not self.submitting, timeout=8):
+                    raise TimeoutError
+                epoch = self.epoch
+                if isinstance(method, dict):  # ExecuteCommand always goes to the node.
+                    self.cache.clear()
+                else:
+                    entry = self.cache.get(method)
+                    if entry and time.monotonic() < entry[0]:
+                        return entry[1]
+            response = self.exchange(data)
+            if isinstance(method, str):
+                ttl, prefix = self.reads[method]
+                # Only successful responses from the same chain epoch are reusable.
+                with self.state:
+                    if self.epoch == epoch and response.startswith(prefix):
+                        self.cache[method] = (time.monotonic() + ttl, response)
+            return response
 
 
 class Handler(socketserver.BaseRequestHandler):
@@ -107,10 +171,7 @@ class Handler(socketserver.BaseRequestHandler):
                     send(peer, answer)
             else:
                 data = receive(self.request)
-                with socket.create_connection((srv.remote, LAN_PORT), timeout=3) as raw:
-                    with srv.tls.wrap_socket(raw, server_hostname=srv.remote) as peer:
-                        send(peer, data)
-                        send(self.request, receive(peer))
+                send(self.request, srv.forwarder.forward(data))
         except (ValueError, KeyError, TypeError, RecursionError, OSError, EOFError) as err:
             # Do not log request content or TLS material.
             now = time.monotonic()
@@ -125,7 +186,10 @@ class Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
     request_queue_size = 8
 
     def __init__(self, address, tls, wallet, remote=None):
-        self.slots = threading.BoundedSemaphore(4)
+        if remote is not None:
+            self.forwarder = RigForwarder(remote, tls, wallet)
+            self.request_queue_size = 64
+        self.slots = threading.BoundedSemaphore(4 if remote is None else 64)
         self.tls, self.wallet, self.remote = tls, wallet, remote
         self.last_warning = -100.0
         super().__init__(address, Handler)

@@ -1,13 +1,19 @@
 --- a/crates/atho-node/src/mining_backend.rs
 +++ b/crates/atho-node/src/mining_backend.rs
-@@ -1,5 +1,6 @@
+@@ -1,7 +1,12 @@
  // SPDX-License-Identifier: Apache-2.0
  // Copyright (c) Atho contributors
-+// Modified for athosolo 1.0.1_hive.1: enforce GPU selection and report completed work.
++// Modified for athosolo 1.0.1_hive.2: GPU-only, per-worker rates and disjoint work intervals.
  
  //! Mining backend selection and CPU/GPU fallback policy.
++#[cfg(feature = "gpu-native")]
++#[path = "work_slot.rs"]
++mod work_slot;
++
  use crate::miner::{Miner, MiningInterrupted};
-@@ -419,6 +420,12 @@
+ use atho_core::block::Block;
+ #[cfg(not(feature = "gpu-native"))]
+@@ -419,6 +424,12 @@
          stop_requested: Arc<AtomicBool>,
          fallback_reason: Option<String>,
      ) -> Result<MiningReport, MiningBackendError> {
@@ -20,11 +26,11 @@
          let miner = Miner::new(self.cores);
          let block = miner
              .solve_block_with_cancel(template.block, stop_requested)
-@@ -525,6 +532,22 @@
+@@ -525,6 +536,22 @@
      }
  }
  
-+// Single GPU, one counter across template changes. Only completed, non-winning
++// One process per GPU, one counter across template changes. Only completed, non-winning
 +// batches are tallied. No inputs or results of the proof of work are altered.
 +#[cfg(feature = "gpu-native")]
 +fn hive_completed_batch(size: u64, started: Instant) {
@@ -43,7 +49,42 @@
  impl NativeGpuConfig {
      fn from_env() -> Self {
          let kernel_path = std::env::var("ATHO_GPU_KERNEL_PATH")
-@@ -625,6 +648,7 @@
+@@ -595,7 +622,14 @@
+                     "nonce offset does not fit in u32",
+                 )
+             })?;
+-            let mut start_nonce = 0u64;
++            let slot = match std::env::var("ATHO_WORK_SLOT") {
++                Ok(raw) => raw.parse::<u16>().map_err(|_| {
++                    MiningBackendError::Message("invalid ATHO_WORK_SLOT".to_owned())
++                })?,
++                Err(std::env::VarError::NotPresent) => 0,
++                Err(_) => return Err(MiningBackendError::Message("invalid work slot".to_owned())),
++            };
++            let (mut start_nonce, last_nonce) = work_slot::interval(slot);
+             let mut batch_size = self.batch_size;
+ 
+             loop {
+@@ -603,6 +637,8 @@
+                     return Err(MiningBackendError::Cancelled);
+                 }
+ 
++                batch_size = work_slot::batch_size(start_nonce, last_nonce, batch_size)
++                    .ok_or_else(|| MiningBackendError::Message("GPU work interval exhausted".to_owned()))?;
+                 let batch_started = Instant::now();
+                 match atho_gpu_native::mine_batch(
+                     &header,
+@@ -613,6 +649,9 @@
+                     &self.kernel_path,
+                 ) {
+                     Ok(Some(solution)) => {
++                        if solution.nonce < start_nonce || solution.nonce - start_nonce >= batch_size {
++                            return Err(MiningBackendError::Message("GPU result outside assigned batch".to_owned()));
++                        }
+                         let mut block = template.block.clone();
+                         block.header.nonce = solution.nonce;
+                         let block_hash = block.header.block_hash();
+@@ -625,6 +664,7 @@
                          return Ok(block);
                      }
                      Ok(None) => {

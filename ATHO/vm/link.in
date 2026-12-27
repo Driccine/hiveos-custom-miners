@@ -23,17 +23,36 @@ BASHBRIDGE
     chmod 700 "$stage/bridge-only.sh"
     for f in bridge.py bridge-only.sh; do
       if [[ -e "$dir/$f" || -L "$dir/$f" ]]; then
-        [[ ! -L "$dir/$f" ]] && cmp -s "$stage/$f" "$dir/$f" || die "Version locale différente de $f, aucun écrasement."
+        [[ -f "$dir/$f" && ! -L "$dir/$f" && -O "$dir/$f" ]] || die "Fichier local inattendu — $f"
+        cmp -s "$stage/$f" "$dir/$f" && continue
+        # hive.1 uses the same server protocol. Keep known local versions in place.
+        case "$f:$(sha256sum < "$dir/$f" | cut -d' ' -f1)" in
+          bridge.py:6a92228427335c4075a3626b3157afb8d469c721db9d4ba92c1b490662260c8e) ;;
+          bridge-only.sh:7279996a26f198565afe4126d635e7ae8cd1fe31fa16b0b04200c6cda8a2f67a) ;;
+          *) die "Version locale différente de $f, aucun écrasement." ;;
+        esac
       fi
     done
     for f in bridge.py bridge-only.sh; do
-      if [[ ! -e "$dir/$f" ]]; then mv -T "$stage/$f" "$dir/$f"; fi
+      if [[ ! -e "$dir/$f" ]]; then ln -T "$stage/$f" "$dir/$f"; fi
     done
-    bash "$dir/bridge-only.sh" on "${2:-}" "${3:-}"
+    bash "$stage/bridge-only.sh" on "${2:-}" "${3:-}"
     ;;
   rig)
     (( EUID == 0 )) || die 'Ouvrir le terminal root du rig HiveOS.'
     [[ ${2:-} =~ ^[a-z_][a-z0-9_-]*@[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 'Indiquer utilisateur@IPv4_VM.'
+    (( $# <= 3 )) && [[ ${3:-} =~ ^(auto|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])?$ ]] || die 'Indiquer auto ou un numéro de rig de 1 à 255.'
+    python3 - "${2#*@}" <<'PYLAN'
+import ipaddress,sys
+try:
+    ip = ipaddress.IPv4Address(sys.argv[1])
+    if str(ip) != sys.argv[1]:
+        raise ValueError
+except ValueError:
+    sys.exit("IPv4 de la VM incorrecte.")
+if not any(ip in ipaddress.ip_network(n) for n in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16")):
+    sys.exit("Adresse privée de la VM requise.")
+PYLAN
     for tool in curl scp sha256sum tar; do command -v "$tool" >/dev/null || die "Commande requise absente — $tool"; done
     [[ $(uname -m) == x86_64 ]] || die 'Le rig doit être x86-64.'
     dir=/etc/athosolo
@@ -42,12 +61,12 @@ BASHBRIDGE
     stage=$(mktemp -d "$dir/.check.XXXXXXXX")
     trap 'rm -rf -- "$stage"' EXIT
     cd "$stage"
-    url=https://github.com/Driccine/hiveos-custom-miners/releases/download/atho-v1.0.1-hive.1/athosolo-1.0.1_hive.1.tar.gz
+    url=https://github.com/Driccine/hiveos-custom-miners/releases/download/atho-v1.0.1-hive.2/athosolo-1.0.1_hive.2.tar.gz
     curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 180 "$url" -o pkg.tar.gz
     echo '@DIGEST@  pkg.tar.gz' | sha256sum -c -
     tar xzf pkg.tar.gz --no-same-owner
     cd athosolo
-    python3 -B - <<'PYGPU'
+    python3 -B - "${3:-}" <<'PYGPU'
 @PROBE@
 PYGPU
     if [[ -L $dir/rig.json ]]; then die 'Profil symbolique refusé.'; fi
@@ -58,12 +77,12 @@ PYGPU
       scp -o ConnectTimeout=10 "$2:atho/bridge/atho-rig.json" ../rig.json
       chmod 600 ../rig.json
     fi
-    python3 -B - "${2#*@}" <<'PYREMOTE'
+    python3 -B - "${2#*@}" "${3:-}" <<'PYREMOTE'
 @REMOTE@
 PYREMOTE
     if [[ ! -e $dir/rig.json ]]; then ln ../rig.json "$dir/rig.json"; fi
     chmod 600 "$dir/rig.json"
     echo 'ATHO RIG OK | Tu peux importer la fiche VM. Aucun mineur en cours n’a été arrêté.'
     ;;
-  *) die 'Utilisation : vm IPv4_VM [adresse_ATHO] | rig utilisateur@IPv4_VM' ;;
+  *) die 'Utilisation : vm IPv4_VM [adresse_ATHO] | rig utilisateur@IPv4_VM [auto|N]' ;;
 esac

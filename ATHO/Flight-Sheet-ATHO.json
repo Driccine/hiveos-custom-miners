@@ -12,7 +12,7 @@
       "miner_alt": "athosolo",
       "miner_config": {
         "miner": "athosolo",
-        "install_url": "https://github.com/Driccine/hiveos-custom-miners/releases/download/atho-v1.0.1-hive.1/athosolo-1.0.1_hive.1.tar.gz",
+        "install_url": "https://github.com/Driccine/hiveos-custom-miners/releases/download/atho-v1.0.1-hive.2/athosolo-1.0.1_hive.2.tar.gz",
         "algo": "sha3-384",
         "template": "%WAL%",
         "url": "127.0.0.1:9010",

@@ -27,6 +27,7 @@ class HiveHooks(unittest.TestCase):
         self.wallet = self.miner / 'wallet.txt'
         self.marker = self.miner / 'vm-mode'
         self.rate = self.miner / 'rate.txt'
+        self.rates = self.miner / 'rate.json'
         self.log = self.root / 'test log' / 'athosolo.log'
         self.env = {'PATH': os.environ['PATH'], 'HOME': str(self.root)}
 
@@ -52,7 +53,7 @@ class HiveHooks(unittest.TestCase):
           printf '%s\\n' "$CUSTOM_NAME" "$CUSTOM_VERSION" "$CUSTOM_CONFIG_FILENAME" "$CUSTOM_LOG_BASENAME"
         ''')
         self.assertEqual(result.stdout.splitlines(), [
-            'athosolo', '1.0.1_hive.1', '/hive/miners/custom/athosolo/wallet.txt',
+            'athosolo', '1.0.1_hive.2', '/hive/miners/custom/athosolo/wallet.txt',
             '/var/log/miner/custom/athosolo'])
 
     def test_local_shell_variables_and_atomic_replacement(self):
@@ -83,6 +84,33 @@ class HiveHooks(unittest.TestCase):
         self.assertEqual(self.config().returncode, 0)
         self.assertFalse(self.marker.exists())
         self.assertEqual(self.wallet.read_text(), ADDRESS + '\n')
+
+    def test_vm_rig_boundaries_and_transitions(self):
+        for n in (1, 4, 99, 100, 199, 200, 249, 250, 255):
+            with self.subTest(n=n):
+                result = self.config(url=VM_RPC, extra='--vm --rig ' + str(n))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.marker.read_text(), 'vm %d\n' % n)
+                self.assertEqual(self.marker.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(self.wallet.read_text(), ADDRESS + '\n')
+        self.assertEqual(self.config(url=VM_RPC, extra='--vm').returncode, 0)
+        self.assertEqual(self.marker.read_bytes(), b'vm\n')
+        self.assertEqual(self.config().returncode, 0)
+        self.assertFalse(self.marker.exists())
+
+    def test_reject_invalid_rig_arguments(self):
+        for n in ('', '0', '00', '04', '0255', '256', '999', '3000', '-1', '+1', '2.0',
+                  ' 1', '1 ', '4\n', '4 --cpu', '3 --rig 4', '$(touch owned)'):
+            with self.subTest(n=n):
+                self.marker.write_text('vm 4\n')
+                self.wallet.write_text(ADDRESS)
+                result = self.config(url=VM_RPC, extra='--vm --rig ' + n)
+                self.assertEqual(result.returncode, 1)
+                self.assertFalse(self.marker.exists())
+                self.assertFalse(self.wallet.exists())
+        self.assertEqual(self.config(url=VM_RPC, extra='--rig 4').returncode, 1)
+        self.assertEqual(self.config(url=RPC, extra='--vm --rig 4').returncode, 1)
+        self.assertFalse((self.miner / 'owned').exists())
 
     def test_vm_mode_replaces_symlink_without_modifying_destination(self):
         target = self.root / 'unrelated'
@@ -135,7 +163,46 @@ class HiveHooks(unittest.TestCase):
         for value in (0, 3, 125000006):
             self.rate.write_text(str(value) + '\n')
             self.assertEqual(self.stats(), (value / 1000, {
-                'hs': [value], 'hs_units': 'hs', 'algo': 'sha3-384', 'ver': '1.0.1_hive.1'}))
+                'hs': [value], 'hs_units': 'hs', 'algo': 'sha3-384', 'ver': '1.0.1_hive.2'}))
+
+    def test_multi_stats_per_gpu_liveness_and_bus_order(self):
+        self.assertEqual(self.config(url=VM_RPC, extra='--vm --rig 4').returncode, 0)
+        self.rate.write_text('9999999999\n')
+        self.assertEqual(self.stats(), (0, None))
+        now = time.time()
+        rows = [
+            dict(index=0, pci='0000:0a:00.0', hs=123, ts=now),
+            dict(index=1, pci='00000000:01:00.0', hs=456, ts=now - 26),
+            dict(index=2, pci='0000:07:00.0', hs=None, ts=None),
+            dict(index=3, pci='0000:08:00.0', hs=12345678, ts=now - 4),
+            dict(index=4, pci='0000:FE:00.0', hs=10, ts=now + 60),
+        ]
+        self.rates.write_text(json.dumps(rows))
+        self.assertEqual(self.stats(), (12345.801, {
+            'hs': [123, 0, 0, 12345678, 0], 'bus_numbers': [10, 1, 7, 8, 254],
+            'hs_units': 'hs', 'algo': 'sha3-384', 'ver': '1.0.1_hive.2'}))
+        self.rates.write_text(json.dumps([dict(r, ts=0) for r in rows]))
+        khs, stats = self.stats()
+        self.assertEqual(khs, 0)
+        self.assertEqual(stats['hs'], [0] * len(rows))
+        self.assertEqual(self.config(url=VM_RPC, extra='--vm').returncode, 0)
+        self.assertEqual(self.stats()[1]['hs'], [9999999999])
+
+    def test_multi_stats_refuse_bad_data_and_symlinks(self):
+        self.assertEqual(self.config(url=VM_RPC, extra='--vm --rig 4').returncode, 0)
+        row = dict(index=0, pci='0000:02:00.0', hs=123, ts=time.time())
+        for invalid in [[], {}, [row, row], [dict(row, index=2)], [dict(row, hs=-2)],
+                        [dict(row, hs=True)], [dict(row, ts='never')], [dict(row, pci='bad')]]:
+            with self.subTest(invalid=invalid):
+                self.rates.write_text(json.dumps(invalid))
+                self.assertEqual(self.stats(), (0, None))
+        for invalid in ('[', ' ' * 65536 + json.dumps([row])):
+            self.rates.write_text(invalid)
+            self.assertEqual(self.stats(), (0, None))
+        self.rates.unlink()
+        self.rate.write_text(json.dumps([row]))
+        self.rates.symlink_to(self.rate)
+        self.assertEqual(self.stats(), (0, None))
 
     def test_no_fabricated_stats(self):
         self.assertEqual(self.stats(), (0, None))

@@ -140,8 +140,8 @@ UNIT
 }
 
 main() {
-    local host='' wallet='' asset=athosolo-1.0.1_hive.1.tar.gz
-    local base=https://github.com/Driccine/hiveos-custom-miners/releases/download/atho-v1.0.1-hive.1
+    local host='' wallet='' asset=athosolo-1.0.1_hive.2.tar.gz
+    local base=https://github.com/Driccine/hiveos-custom-miners/releases/download/atho-v1.0.1-hive.2
     local tool file digest lib unit
     while (( $# )); do
         case $1 in

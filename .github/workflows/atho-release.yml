@@ -1,7 +1,7 @@
-name: ATHO HiveOS and VM node
+name: ATHO multi-GPU HiveOS
 on:
   push:
-    branches: ['release/atho-v1.0.1-hive.1']
+    branches: ['release/atho-v1.0.1-hive.2']
     paths: ['ATHO/**', '.github/workflows/atho-release.yml']
 permissions:
   contents: read
@@ -28,7 +28,7 @@ jobs:
           if-no-files-found: error
   publish:
     needs: verify
-    if: github.repository == 'Driccine/hiveos-custom-miners' && contains(github.event.head_commit.message, '[release atho-v1.0.1-hive.1]')
+    if: github.repository == 'Driccine/hiveos-custom-miners' && contains(github.event.head_commit.message, '[release atho-v1.0.1-hive.2]')
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     permissions:
@@ -45,13 +45,13 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          tag=atho-v1.0.1-hive.1
-          asset=athosolo-1.0.1_hive.1.tar.gz
+          tag=atho-v1.0.1-hive.2
+          asset=athosolo-1.0.1_hive.2.tar.gz
           sha256sum -c SHA256SUMS
           gh release create "$tag" "$asset" Flight-Sheet-ATHO-VM.json Flight-Sheet-ATHO.json install-vm.sh atho-link.sh SHA256SUMS \
             --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title 'ATHO · HiveOS et nœud Ubuntu · 1.0.1_hive.1' \
-            --notes 'Minage solo sur le premier GPU NVIDIA OpenCL. Pour un nœud déjà actif, utiliser atho-link.sh et la fiche VM. Réserver install-vm.sh aux machines vierges. La fiche locale démarre un nœud sur le rig. Base Atho Core v1.0.1 modifiée pour désactiver le repli CPU en mode GPU et mesurer le débit. Tests hors ligne. À valider sur matériel et réseau réels. [Guide et sources](https://github.com/Driccine/hiveos-custom-miners/tree/atho-v1.0.1-hive.1/ATHO).'
+            --title 'ATHO · HiveOS multi-GPU · 1.0.1_hive.2' \
+            --notes 'Version expérimentale. La fiche VM utilise toutes les cartes NVIDIA OpenCL et attribue des plages séparées par rig et par GPU. Le profil privé reste sur le réseau local. Pour un nouveau rig, lancer h-pair.sh depuis le Shell. La VM existante reste compatible. La fiche locale utilise une seule carte. Tests avec matériel simulé et nœud isolé. [Guide](https://github.com/Driccine/hiveos-custom-miners/tree/atho-v1.0.1-hive.2/ATHO).'
           mkdir check
           for name in "$asset" Flight-Sheet-ATHO-VM.json Flight-Sheet-ATHO.json install-vm.sh atho-link.sh SHA256SUMS; do
             curl -fsSL --retry 5 --retry-all-errors --max-time 120 \

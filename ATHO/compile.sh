@@ -4,6 +4,8 @@ set -euo pipefail
 rustc -V | grep -F 'rustc 1.95.0 '
 export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
 export CARGO_NET_RETRY=5 CARGO_REGISTRIES_CRATES_IO_PROTOCOL=sparse
+rustc --edition 2021 --test crates/atho-node/src/work_slot.rs -o /tmp/test-worker-intervals
+/tmp/test-worker-intervals
 cargo build --locked -j 4 --release -p atho-node --features gpu-native \
     --bin atho-mine --bin athod --bin atho-cli
 mkdir -p /output/bin /output/licenses
@@ -34,3 +36,6 @@ grep -Fq '1.0.1' /tmp/version
 ./atho-cli --help
 ATHO_GPU_KERNEL_PATH="$PWD/sha3_384.cl" ./atho-mine --network mainnet --backend gpu --probe-gpu | tee /tmp/probe
 grep -q '^gpu_usable=' /tmp/probe
+
+ATHO_GPU_PCI=0000:01:00.0 ATHO_GPU_KERNEL_PATH="$PWD/sha3_384.cl" ./atho-mine --network mainnet --backend gpu --probe-gpu > /tmp/pciprobe
+grep -q '^gpu_usable=false' /tmp/pciprobe
