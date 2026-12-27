@@ -1,0 +1,6 @@
+dist/
+__pycache__/
+hiveos/.cache/
+hiveos/config.json
+hiveos/state.json
+hiveos/.run.lock

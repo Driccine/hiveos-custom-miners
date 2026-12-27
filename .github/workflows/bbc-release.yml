@@ -1,0 +1,71 @@
+name: BBC HiveOS adapter
+on:
+  push:
+    branches: ['release/bbc-v0.1.2-hive.1']
+    paths: ['BBC/**', '.github/workflows/bbc-release.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Package adapter and test with simulated GPUs on loopback
+        run: |
+          set -euo pipefail
+          bash BBC/package.sh
+          python3 -B -m unittest discover -s BBC/tests -v
+      - name: Check official release archive and ABI without running the miner
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --max-time 90 'https://github.com/cannergtfo-commits/bbc-miner-pool/releases/download/v0.1.2/bbc-pool-miner-linux-x86_64.tar.gz' -o upstream.tgz
+          echo '54be3234fd0504d1edb647bb9779dbb68d6913874041b272d4eeb5330e788feb  upstream.tgz' | sha256sum -c -
+          tar xOf upstream.tgz bbc-pool-miner-ui > upstream.elf
+          file upstream.elf
+          readelf -d upstream.elf | grep NEEDED
+          readelf -V upstream.elf | grep -oE 'GLIBC_[0-9.]+' | sort -Vu
+          cd BBC/dist
+          sha256sum -c SHA256SUMS
+          jq -e '.items[0].miner_config.install_url == "https://github.com/Driccine/hiveos-custom-miners/releases/download/bbc-v0.1.2-hive.1/bbcopencl-0.1.2_hive.1.tar.gz"' Flight-Sheet-BBC.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: bbc-hiveos
+          path: BBC/dist/*
+          retention-days: 7
+          if-no-files-found: error
+  publish:
+    needs: verify
+    if: github.repository == 'Driccine/hiveos-custom-miners' && contains(github.event.head_commit.message, '[release bbc-v0.1.2-hive.1]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: bbc-hiveos
+          path: files
+      - name: Create new BBC prerelease and validate public downloads
+        working-directory: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+          tag=bbc-v0.1.2-hive.1
+          asset=bbcopencl-0.1.2_hive.1.tar.gz
+          gh release create "$tag" "$asset" Flight-Sheet-BBC.json SHA256SUMS \
+            --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title 'BBC · Blazar Bot Chain · HiveOS NVIDIA 0.1.2_hive.1' \
+            --notes 'Importer Flight-Sheet-BBC.json et choisir un wallet mainnet bbc1… dans HiveOS. Pool officielle GPU, port 3333. Adaptateur OpenCL expérimental. Téléchargement du mineur officiel v0.1.2 au démarrage avec SHA-256 vérifié. Tests simulés, sans validation GPU ou shares réelles. [Guide](https://github.com/Driccine/hiveos-custom-miners/tree/bbc-v0.1.2-hive.1/BBC)'
+          mkdir check
+          for name in "$asset" Flight-Sheet-BBC.json SHA256SUMS; do
+            curl -fsSL --retry 5 --retry-all-errors --max-time 60 \
+              "https://github.com/$GH_REPO/releases/download/$tag/$name" -o "check/$name"
+          done
+          cmp SHA256SUMS check/SHA256SUMS
+          (cd check && sha256sum -c SHA256SUMS)
