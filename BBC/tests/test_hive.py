@@ -11,10 +11,11 @@ import time
 import unittest
 
 BASE = Path(__file__).resolve().parents[1]
-ASSET = 'bbcopencl-0.1.2_hive.1.tar.gz'
-SHEET = json.loads((BASE / 'Flight-Sheet-BBC.json').read_text())
+ASSET = 'bbclan-0.1.2_hive.2.tar.gz'
+SHEET = json.loads(Path(os.environ.get('BBC_TEST_SHEET', BASE / 'Flight-Sheet-BBC.json')).read_text())
 ITEM = SHEET['items'][0]
 CONFIG = ITEM['miner_config']
+TARGET = CONFIG['url'] if 'BBC_TEST_SHEET' in os.environ else '10.24.11.8:3333'
 # Deliberately invalid checksum. Only the test double accepts this.
 WAL = 'bbc1q' + 'p' * 58
 
@@ -33,7 +34,7 @@ class Hive(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.m = self.root / 'bbcopencl'
+        self.m = self.root / 'bbclan'
         self.stats = self.m / 'state.json'
         self.cfg = self.m / 'config.json'
         self.failfile = self.root / 'fail'
@@ -61,7 +62,7 @@ class Hive(unittest.TestCase):
         return sp.run(['bash','-ec', cmd, 'test', *args], cwd=self.m, env=self.env,
                       stdout=sp.PIPE, stderr=sp.STDOUT, universal_newlines=True, check=check)
 
-    def config(self, address=WAL, url=CONFIG['url'], extra=CONFIG['user_config'], check=True):
+    def config(self, address=WAL, url=TARGET, extra=CONFIG['user_config'], check=True):
         return self.bash('source ./h-manifest.conf; CUSTOM_TEMPLATE=$1; CUSTOM_URL=$2; '
                          'CUSTOM_USER_CONFIG=$3; RIG_NAME=Test-01; source ./h-config.sh',
                          address, url, extra, check=check)
@@ -75,11 +76,19 @@ class Hive(unittest.TestCase):
         self.assertEqual(ITEM['miner_alt'], CONFIG['miner'])
         self.assertEqual(CONFIG['template'], '%WAL%')
         self.assertEqual(ITEM['pool_urls'], [CONFIG['url']])
-        self.assertEqual(CONFIG['url'], 'pool.blazarforce.net:3333')
+        self.assertFalse(ITEM['pool_ssl'])
+        self.assertEqual(ITEM['pool'], 'configure_in_miner')
+        self.assertEqual(CONFIG['algo'], 'progpow')
+        self.assertEqual(CONFIG['pass'], 'x')
+        self.assertEqual(CONFIG['user_config'], '--devices all')
+        if 'BBC_TEST_SHEET' not in os.environ:
+            self.assertEqual(CONFIG['url'], '192.0.2.1:3333')
+            self.assertNotEqual(self.config(url=CONFIG['url'], check=False).returncode, 0)
         self.assertEqual(CONFIG['install_url'].rsplit('/',1)[1], ASSET)
         self.assertEqual(CONFIG['miner'], ASSET.split('-')[0])
         self.config()
         self.assertEqual(json.loads(self.cfg.read_text())['address'], WAL)
+        self.assertEqual(json.loads(self.cfg.read_text())['pool'], TARGET)
         self.config(extra='--devices 1,0')
         self.assertEqual(json.loads(self.cfg.read_text())['devices'], [1,0])
         for bad in [dict(address='%WAL%'), dict(address='t'+WAL), dict(address=WAL+'.rig'),
@@ -87,6 +96,25 @@ class Hive(unittest.TestCase):
                     dict(extra='--devices 0,0'), dict(extra='--backend cpu'), dict(extra='--devices all; id')]:
             self.assertNotEqual(self.config(check=False, **bad).returncode, 0)
             self.assertFalse(self.cfg.exists())
+
+    def test_stratum_only_on_private_lan(self):
+        for endpoint in ['10.0.0.20:3333','172.16.0.20:3333','172.31.0.20:3333','192.168.10.9:3333']:
+            self.config(url='stratum+tcp://' + endpoint + '/')
+            self.assertEqual(json.loads(self.cfg.read_text())['pool'], endpoint)
+        for url in ['pool.blazarforce.net:3333','127.0.0.1:3333','172.32.0.1:3333','8.8.8.8:3333',
+                    '169.254.1.1:3333','10.0.0.1:8645','10.0.0.1:18645','10.0.0.1:3334',
+                    '192.168.0.999:3333','10.0.1.1:3333,10.0.1.2:3333','10.0.1.1:3333/rpc',
+                    '010.0.0.9:3333','stratum+ssl://10.0.0.5:3333','', '10.0.0.1:3333; id']:
+            self.assertNotEqual(self.config(url=url, check=False).returncode, 0, url)
+            self.assertFalse(self.cfg.exists())
+
+    def test_revalidate_before_launch(self):
+        self.config()
+        data = json.loads(self.cfg.read_text())
+        data['pool'] = 'pool.blazarforce.net:3333'
+        self.cfg.write_text(json.dumps(data))
+        self.assertNotEqual(self.bash('./h-run.sh', check=False).returncode, 0)
+        self.assertFalse(self.events.exists())
 
     def test_stale(self):
         self.stats.write_text(json.dumps({'ts':time.time()-50, 'stats':{'hs':[50], 'hs_units':'hs'}}))
@@ -120,6 +148,7 @@ class Hive(unittest.TestCase):
             self.assertEqual(stats['hs'], [10000000,20000000])
             self.assertEqual(stats['ar'], [7,2])
             self.assertEqual(stats['uptime'], 60)
+            self.assertEqual(stats['ver'], '0.1.2_hive.2')
             self.assertNotEqual(self.bash('./h-run.sh', check=False).returncode, 0)
             self.failfile.touch()
             until(lambda: not self.stats.exists())
@@ -138,7 +167,9 @@ class Hive(unittest.TestCase):
         events = [json.loads(x) for x in self.events.read_text().splitlines()]
         starts = [e['settings'] for e in events if e['event']=='start']
         self.assertEqual([x['worker'] for x in starts], ['Test-01-g0','Test-01-g1'])
-        self.assertTrue(all(x['address']==WAL and x['backend']=='opencl' and x['pool']==CONFIG['url']
+        self.assertIn(TARGET + ' | Test-01-g0 | OpenCL', output)
+        self.assertNotIn('pool.blazarforce.net', output)
+        self.assertTrue(all(x['address']==WAL and x['backend']=='opencl' and x['pool']==TARGET and not x['tls']
                             for x in starts))
         stops = [e['pid'] for e in events if e['event']=='stop']
         self.assertEqual(len(set(stops)), 2)

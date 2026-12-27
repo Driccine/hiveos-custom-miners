@@ -3,6 +3,7 @@
 import contextlib
 import ctypes
 import http.client
+import ipaddress
 import json
 import math
 import os
@@ -17,7 +18,8 @@ import time
 
 import hardware
 
-POOL = "pool.blazarforce.net:3333"
+LAN = tuple(ipaddress.IPv4Network(cidr) for cidr in
+            ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 STATE = Path("state.json")
 STOP = False
 LIBC = ctypes.CDLL(None)
@@ -34,6 +36,19 @@ def save(path, data):
     os.replace(tmp.name, str(path))
 
 
+def stratum_lan(raw):
+    target = re.fullmatch(r"(?:stratum\+tcp://)?([0-9.]{7,15}):3333/?", raw.strip())
+    if target:
+        host = target[1]
+        try:
+            ip = ipaddress.IPv4Address(host)
+        except ValueError:
+            ip = None
+        if ip and str(ip) == host and any(ip in block for block in LAN):
+            return host + ":3333"
+    raise ValueError("Pool BBC LAN attendue : IPv4 privée du serveur Stratum suivie de :3333.")
+
+
 def config(address, pool, extra, name):
     # Mainnet version 0 + 32 bytes. The upstream miner checks the bech32m checksum.
     addr = address.strip()
@@ -41,8 +56,7 @@ def config(address, pool, extra, name):
         raise ValueError("Adresse publique BBC mainnet invalide. Template attendu : %WAL% seul.")
     if addr[4:57] == "q"*53:
         raise ValueError("Adresse nulle interdite.")
-    if pool.strip().rstrip("/") not in (POOL, "stratum+tcp://" + POOL):
-        raise ValueError("Pool GPU attendue : " + POOL)
+    endpoint = stratum_lan(pool)
     choice = re.fullmatch(r"--devices\s+(all|[0-9]{1,2}(?:,[0-9]{1,2})*)",
                           extra.strip() or "--devices all")
     if choice is None:
@@ -51,7 +65,7 @@ def config(address, pool, extra, name):
     if ids and (max(ids) > 63 or len(set(ids)) != len(ids)):
         raise ValueError("Indices OpenCL en double ou hors limites (0 à 63).")
     rig = re.sub(r"[^a-zA-Z0-9_-]+", "_", name).strip("_")[:27] or "rig"
-    return dict(address=addr, pool=POOL, devices=ids, rig=rig)
+    return dict(address=addr, pool=endpoint, devices=ids, rig=rig)
 
 
 def request_stop(signum, frame):
@@ -129,7 +143,7 @@ class Miner:
 
     def setup(self, cfg, idx):
         self.index = idx
-        self.expected = dict(pool=POOL, tls=False, address=cfg["address"],
+        self.expected = dict(pool=cfg["pool"], tls=False, address=cfg["address"],
                              worker="%s-g%d" % (cfg["rig"], idx), backend="opencl", device=idx)
         actual = self.request("settings", self.expected)["settings"]
         if not actual.get("address_ok") or any(actual.get(k) != v for k, v in self.expected.items()):
@@ -185,7 +199,7 @@ def choose(labels, requested):
 def publish(rows, buses):
     rates = [row["hashrate"] for row in rows]
     ok, bad, stale = [sum(r[key] for r in rows) for key in ("accepted", "rejected", "stale")]
-    stats = dict(hs=rates, hs_units="hs", algo="progpow", ver="0.1.2_hive.1",
+    stats = dict(hs=rates, hs_units="hs", algo="progpow", ver="0.1.2_hive.2",
                  ar=[ok, bad + stale], uptime=min(r["uptime_secs"] for r in rows))
     if buses:
         stats["bus_numbers"] = buses
@@ -234,7 +248,7 @@ def supervise(cfg):
         for miner in workers:
             if STOP:
                 return
-            log("%s | %s | OpenCL" % (POOL, miner.expected["worker"]))
+            log("%s | %s | OpenCL" % (cfg["pool"], miner.expected["worker"]))
             miner.start()
             time.sleep(0.35)
         failures = 0

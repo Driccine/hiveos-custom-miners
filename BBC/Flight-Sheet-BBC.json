@@ -1,23 +1,23 @@
 {
-  "name": "BBC - Blazar Bot Chain - NVIDIA OpenCL - PPLNS",
+  "name": "BBC - LAN - NVIDIA OpenCL - Renseigner IP",
   "isFavorite": false,
   "items": [
     {
       "coin": "BBC",
       "pool_ssl": false,
       "pool_urls": [
-        "pool.blazarforce.net:3333"
+        "192.0.2.1:3333"
       ],
       "dpool_ssl": false,
       "miner": "custom",
-      "miner_alt": "bbcopencl",
+      "miner_alt": "bbclan",
       "miner_config": {
-        "url": "pool.blazarforce.net:3333",
+        "url": "192.0.2.1:3333",
         "algo": "progpow",
-        "miner": "bbcopencl",
+        "miner": "bbclan",
         "template": "%WAL%",
         "pass": "x",
-        "install_url": "https://github.com/Driccine/hiveos-custom-miners/releases/download/bbc-v0.1.2-hive.1/bbcopencl-0.1.2_hive.1.tar.gz",
+        "install_url": "https://github.com/Driccine/hiveos-custom-miners/releases/download/bbc-v0.1.2-hive.2/bbclan-0.1.2_hive.2.tar.gz",
         "user_config": "--devices all"
       },
       "pool_geo": [],

@@ -1,7 +1,7 @@
-name: BBC HiveOS adapter
+name: BBC LAN HiveOS adapter
 on:
   push:
-    branches: ['release/bbc-v0.1.2-hive.1']
+    branches: ['release/bbc-v0.1.2-hive.2']
     paths: ['BBC/**', '.github/workflows/bbc-release.yml']
 permissions:
   contents: read
@@ -29,7 +29,7 @@ jobs:
           readelf -V upstream.elf | grep -oE 'GLIBC_[0-9.]+' | sort -Vu
           cd BBC/dist
           sha256sum -c SHA256SUMS
-          jq -e '.items[0].miner_config.install_url == "https://github.com/Driccine/hiveos-custom-miners/releases/download/bbc-v0.1.2-hive.1/bbcopencl-0.1.2_hive.1.tar.gz"' Flight-Sheet-BBC.json
+          jq -e '.items[0].miner_config.install_url == "https://github.com/Driccine/hiveos-custom-miners/releases/download/bbc-v0.1.2-hive.2/bbclan-0.1.2_hive.2.tar.gz"' Flight-Sheet-BBC.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: bbc-hiveos
@@ -38,7 +38,7 @@ jobs:
           if-no-files-found: error
   publish:
     needs: verify
-    if: github.repository == 'Driccine/hiveos-custom-miners' && contains(github.event.head_commit.message, '[release bbc-v0.1.2-hive.1]')
+    if: github.repository == 'Driccine/hiveos-custom-miners' && contains(github.event.head_commit.message, '[release bbc-v0.1.2-hive.2]')
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     permissions:
@@ -56,12 +56,12 @@ jobs:
         run: |
           set -euo pipefail
           sha256sum -c SHA256SUMS
-          tag=bbc-v0.1.2-hive.1
-          asset=bbcopencl-0.1.2_hive.1.tar.gz
+          tag=bbc-v0.1.2-hive.2
+          asset=bbclan-0.1.2_hive.2.tar.gz
           gh release create "$tag" "$asset" Flight-Sheet-BBC.json SHA256SUMS \
             --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title 'BBC · Blazar Bot Chain · HiveOS NVIDIA 0.1.2_hive.1' \
-            --notes 'Importer Flight-Sheet-BBC.json et choisir un wallet mainnet bbc1… dans HiveOS. Pool officielle GPU, port 3333. Adaptateur OpenCL expérimental. Téléchargement du mineur officiel v0.1.2 au démarrage avec SHA-256 vérifié. Tests simulés, sans validation GPU ou shares réelles. [Guide](https://github.com/Driccine/hiveos-custom-miners/tree/bbc-v0.1.2-hive.1/BBC)'
+            --title 'BBC · Blazar Bot Chain · HiveOS LAN NVIDIA 0.1.2_hive.2' \
+            --notes 'Stratum privé uniquement. Dans le modèle Flight-Sheet-BBC.json, remplacer les deux occurrences de 192.0.2.1 par l’IPv4 privée du serveur BBC, port TCP 3333. Importer et choisir le wallet BBC dans HiveOS. Aucun serveur installé par la fiche, aucun repli sur la pool publique. Adaptateur OpenCL expérimental. Téléchargement du mineur officiel v0.1.2 au démarrage avec SHA-256 vérifié. Tests simulés, sans validation GPU ou shares réelles. [Guide](https://github.com/Driccine/hiveos-custom-miners/tree/bbc-v0.1.2-hive.2/BBC)'
           mkdir check
           for name in "$asset" Flight-Sheet-BBC.json SHA256SUMS; do
             curl -fsSL --retry 5 --retry-all-errors --max-time 60 \
