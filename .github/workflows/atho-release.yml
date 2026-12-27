@@ -1,7 +1,7 @@
 name: ATHO multi-GPU HiveOS
 on:
   push:
-    branches: ['release/atho-v1.0.1-hive.2']
+    branches: ['release/atho-v1.0.1-hive.3']
     paths: ['ATHO/**', '.github/workflows/atho-release.yml']
 permissions:
   contents: read
@@ -28,7 +28,7 @@ jobs:
           if-no-files-found: error
   publish:
     needs: verify
-    if: github.repository == 'Driccine/hiveos-custom-miners' && contains(github.event.head_commit.message, '[release atho-v1.0.1-hive.2]')
+    if: github.repository == 'Driccine/hiveos-custom-miners' && contains(github.event.head_commit.message, '[release atho-v1.0.1-hive.3]')
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     permissions:
@@ -45,15 +45,15 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          tag=atho-v1.0.1-hive.2
-          asset=athosolo-1.0.1_hive.2.tar.gz
+          tag=atho-v1.0.1-hive.3
+          asset=athosolo-1.0.1_hive.3.tar.gz
           sha256sum -c SHA256SUMS
-          gh release create "$tag" "$asset" Flight-Sheet-ATHO-VM.json Flight-Sheet-ATHO.json install-vm.sh atho-link.sh SHA256SUMS \
+          gh release create "$tag" "$asset" Flight-Sheet-ATHO-VM.json Flight-Sheet-ATHO.json install-vm.sh atho-link.sh h-load.sh SHA256SUMS \
             --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title 'ATHO · HiveOS multi-GPU · 1.0.1_hive.2' \
-            --notes 'Version expérimentale. La fiche VM utilise toutes les cartes NVIDIA OpenCL et attribue des plages séparées par rig et par GPU. Le profil privé reste sur le réseau local. Pour un nouveau rig, lancer h-pair.sh depuis le Shell. La VM existante reste compatible. La fiche locale utilise une seule carte. Tests avec matériel simulé et nœud isolé. [Guide](https://github.com/Driccine/hiveos-custom-miners/tree/atho-v1.0.1-hive.2/ATHO).'
+            --title 'ATHO · HiveOS multi-GPU · Low LA · 1.0.1_hive.3' \
+            --notes 'Version expérimentale destinée à réduire la charge CPU pendant les calculs GPU. Utiliser h-load.sh pour comparer la charge et le débit sur le même rig. La fiche VM utilise toutes les cartes NVIDIA OpenCL et attribue des plages séparées par rig et par GPU. Le profil privé reste sur le réseau local. Pour un nouveau rig, lancer h-pair.sh depuis le Shell. La VM existante reste compatible. La fiche locale utilise une seule carte. Tests avec matériel simulé et nœud isolé. [Guide](https://github.com/Driccine/hiveos-custom-miners/tree/atho-v1.0.1-hive.3/ATHO).'
           mkdir check
-          for name in "$asset" Flight-Sheet-ATHO-VM.json Flight-Sheet-ATHO.json install-vm.sh atho-link.sh SHA256SUMS; do
+          for name in "$asset" Flight-Sheet-ATHO-VM.json Flight-Sheet-ATHO.json install-vm.sh atho-link.sh h-load.sh SHA256SUMS; do
             curl -fsSL --retry 5 --retry-all-errors --max-time 120 \
               "https://github.com/$GH_REPO/releases/download/$tag/$name" -o "check/$name"
           done

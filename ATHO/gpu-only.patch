@@ -3,7 +3,7 @@
 @@ -1,7 +1,12 @@
  // SPDX-License-Identifier: Apache-2.0
  // Copyright (c) Atho contributors
-+// Modified for athosolo 1.0.1_hive.2: GPU-only, per-worker rates and disjoint work intervals.
++// Modified for athosolo 1.0.1_hive.3: GPU-only, per-worker rates and disjoint work intervals.
  
  //! Mining backend selection and CPU/GPU fallback policy.
 +#[cfg(feature = "gpu-native")]

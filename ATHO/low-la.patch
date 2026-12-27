@@ -1,0 +1,27 @@
+--- a/crates/atho-node/native/gpu/gpu_miner.cpp
++++ b/crates/atho-node/native/gpu/gpu_miner.cpp
+@@ -8,6 +8,7 @@
+ #include <CL/cl.h>
+ #endif
+ 
++#include "low_la.hpp"
+ #include <algorithm>
+ #include <chrono>
+ #include <cstdint>
+@@ -140,6 +141,7 @@
+ };
+ 
+ struct FixedKernelSession {
++    AthoKernelWait hive_wait;
+     CLHandles handles;
+     std::string kernel_path;
+     cl_device_id device = nullptr;
+@@ -997,7 +999,7 @@
+                 "kernel execution failed with error " + std::to_string(err)
+             );
+         }
+-        err = clWaitForEvents(1, &h.kernel_event);
++        err = session.hive_wait.finish(h.queue, h.kernel_event, batch_size);
+         if (err != CL_SUCCESS) {
+             reset_fixed_kernel_session();
+             throw_gpu_failure(GPU_ERR_KERNEL_EXECUTION_FAILED, "OpenCL kernel event failed: " + std::to_string(err));

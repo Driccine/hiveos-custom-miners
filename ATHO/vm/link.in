@@ -61,7 +61,7 @@ PYLAN
     stage=$(mktemp -d "$dir/.check.XXXXXXXX")
     trap 'rm -rf -- "$stage"' EXIT
     cd "$stage"
-    url=https://github.com/Driccine/hiveos-custom-miners/releases/download/atho-v1.0.1-hive.2/athosolo-1.0.1_hive.2.tar.gz
+    url=https://github.com/Driccine/hiveos-custom-miners/releases/download/atho-v1.0.1-hive.3/athosolo-1.0.1_hive.3.tar.gz
     curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 180 "$url" -o pkg.tar.gz
     echo '@DIGEST@  pkg.tar.gz' | sha256sum -c -
     tar xzf pkg.tar.gz --no-same-owner

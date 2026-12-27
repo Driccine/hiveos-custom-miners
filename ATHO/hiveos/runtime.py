@@ -276,12 +276,16 @@ def workers_for(rig, env, data, rpc):
     return workers
 
 
-def publish_rates(workers):
+def publish_rates(workers, previous=None):
     now = time.time()
     rows = [dict(index=w.index, pci=w.pci, hs=w.hs if 0 <= now-w.ts <= 25 else 0, ts=w.ts)
             for w in workers]
-    update_rate(json.dumps(rows, separators=(",",":")), RATES)
-    update_rate(str(sum(row["hs"] for row in rows)))
+    # Avoid replacing both files every second while the miner still reports
+    # the same sample. Preserve the timestamp transition to zero on expiry.
+    if rows != previous:
+        update_rate(json.dumps(rows, separators=(",",":")), RATES)
+        update_rate(str(sum(row["hs"] for row in rows)))
+    return rows
 
 
 def stop_workers(workers, stop_path):
@@ -322,7 +326,7 @@ def supervise(data, address, stop_path, bridge_rpc=None, rig=None):
     if STOP:
         return
     if remote:
-        print("Mode VM Ubuntu. Vérification du nœud ATHO via la liaison TLS.")
+        print("Mode VM Ubuntu. Attente OpenCL adaptative active. Vérification du nœud ATHO via la liaison TLS.")
     else:
         with socket.socket() as test:
             test.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -332,6 +336,7 @@ def supervise(data, address, stop_path, bridge_rpc=None, rig=None):
                 raise RuntimeError("Port RPC local indisponible. Aucun autre nœud ne sera arrêté.") from exc
         print("Démarrage du nœud ATHO. Attente des pairs et de la synchronisation.")
     node = None
+    last_rows = None
     next_check = next_message = next_wallet = next_stats = next_display = 0.0
     misses = 0
     ready = False
@@ -376,6 +381,7 @@ def supervise(data, address, stop_path, bridge_rpc=None, rig=None):
                             print("Synchronisation perdue. Pause du minage.")
                             ready = False
                             stop_workers(workers, stop_path)
+                            last_rows = None
                     if now >= next_message:
                         def count(key):
                             value = status.get(key, "")
@@ -404,7 +410,7 @@ def supervise(data, address, stop_path, bridge_rpc=None, rig=None):
                     read_output(item.proc, True, item if rig else None)
             now = time.monotonic()
             if rig and ready and now >= next_stats:
-                publish_rates(workers)
+                last_rows = publish_rates(workers, last_rows)
                 next_stats = now + 1
                 if now >= next_display and any(w.ts for w in workers):
                     rates = [w.hs if 0 <= time.time() - w.ts <= 25 else 0 for w in workers]

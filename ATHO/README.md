@@ -1,6 +1,17 @@
 # ATHO · HiveOS et nœud Ubuntu
 
-Version expérimentale 1.0.1_hive.2, x86-64, Python 3.8 ou plus récent, glibc 2.31 ou ultérieure, pilote NVIDIA avec OpenCL opérationnel sur le rig. Atho Core 1.0.1. La fiche VM multi-GPU lance un processus par carte NVIDIA. Le mode GPU interdit le repli en minage CPU. La validation, la gestion OpenCL et les communications utilisent encore le CPU.
+Version expérimentale 1.0.1_hive.3, x86-64, Python 3.8 ou plus récent, glibc 2.31 ou ultérieure, pilote NVIDIA avec OpenCL opérationnel sur le rig. Atho Core 1.0.1. La fiche VM multi-GPU lance un processus par carte NVIDIA. Le mode GPU interdit le repli en minage CPU. La validation, la gestion OpenCL et les communications utilisent encore le CPU.
+
+## Comparer la charge sur un seul rig
+
+La version hive.3 modifie l’attente du CPU pendant le calcul OpenCL. Le pilote reçoit le travail avant la mise en sommeil du thread. La durée dépend des lots précédents de même taille. Le mineur synchronise toujours l’événement avant la lecture des résultats. Le superviseur évite de réécrire les mesures identiques. La détection des blocs, le noyau de calcul, les plages de travail et les réglages de puissance restent inchangés.
+
+1. Conserver la fiche hive.2 pour revenir en arrière. Relever les débits et le LA sur un rig stable. Le script de mesure de la préversion hive.3 fonctionne aussi sur hive.2, une fois téléchargé et contrôlé avec SHA256SUMS. Lancer `bash h-load.sh 60` depuis le répertoire de téléchargement.
+2. Importer la fiche **LOW LA** de hive.3, choisir le même wallet et appliquer uniquement au rig de test. Laisser le profil privé et la VM en place. Vérifier la version dans h-manifest.conf et contrôler que tous les GPU produisent un débit.
+3. À réglages identiques, attendre environ dix minutes puis mesurer avec `bash /hive/miners/custom/athosolo/h-load.sh 60`. Comparer la moyenne de charge à une minute, le nombre de cœurs occupés par atho-mine, le temps d’attente des entrées-sorties et le débit à nombre de GPU identique. Un redémarrage ou des données incomplètes justifient une nouvelle mesure. Les moyennes longues conservent une partie de la charge précédente.
+4. Si le débit baisse durablement ou si le mineur redémarre, revenir à la [fiche VM hive.2](https://github.com/Driccine/hiveos-custom-miners/releases/download/atho-v1.0.1-hive.2/Flight-Sheet-ATHO-VM.json). Vérifier que la version correspond à la fiche, en particulier si HiveOS réutilise une archive en cache.
+
+Le diagnostic lit les compteurs Linux et les mesures de la fiche VM. Il ne modifie aucun réglage. Le banc de test C++ simule un pilote en attente active. Il ne mesure ni le débit GPU réel ni le LA d’un rig. Aucune valeur cible de LA n’est garantie.
 
 ## Passerelle déjà opérationnelle
 
@@ -20,10 +31,10 @@ Le profil contient une clé client TLS commune aux rigs de cette VM. Garder les 
 
 ## VM déjà synchronisée dans ~/atho
 
-Garder le nœud actif, le RPC sur 127.0.0.1:9010 et le répertoire ~/atho/data. Le cookie du nœud doit exister dans data/mainnet. Utiliser uniquement le fichier atho-link.sh de la [préversion](https://github.com/Driccine/hiveos-custom-miners/releases/tag/atho-v1.0.1-hive.2) et comparer son empreinte avec SHA256SUMS. Exécuter sur chaque machine le bloc de téléchargement, puis la commande qui la concerne. Remplacer IP_VM, UTILISATEUR et ADRESSE_ATHO par les valeurs du réseau privé et l’adresse publique déjà configurée.
+Garder le nœud actif, le RPC sur 127.0.0.1:9010 et le répertoire ~/atho/data. Le cookie du nœud doit exister dans data/mainnet. Utiliser uniquement le fichier atho-link.sh de la [préversion](https://github.com/Driccine/hiveos-custom-miners/releases/tag/atho-v1.0.1-hive.3) et comparer son empreinte avec SHA256SUMS. Exécuter sur chaque machine le bloc de téléchargement, puis la commande qui la concerne. Remplacer IP_VM, UTILISATEUR et ADRESSE_ATHO par les valeurs du réseau privé et l’adresse publique déjà configurée.
 
 ```bash
-base=https://github.com/Driccine/hiveos-custom-miners/releases/download/atho-v1.0.1-hive.2
+base=https://github.com/Driccine/hiveos-custom-miners/releases/download/atho-v1.0.1-hive.3
 curl -fsSL "$base/atho-link.sh" -o atho-link.sh && curl -fsSL "$base/SHA256SUMS" -o SHA256SUMS && grep -E '  atho-link.sh$' SHA256SUMS | sha256sum -c -
 ```
 
@@ -36,10 +47,10 @@ Attendre « ATHO RIG OK ». Dans HiveOS, ajouter si nécessaire le coin ATHO et 
 ## Installation distincte sur une VM vierge
 
 1. Utiliser Ubuntu 20.04 ou plus récent, sur un réseau privé commun au rig et à la VM. Réserver son IPv4 privée. Contrôler l'espace libre pour la croissance de la chaîne. Le nœud a besoin de connexions sortantes. Il ne faut publier aucun port sur Internet.
-2. Sur la VM, avec le compte habituel disposant de sudo, télécharger le script et contrôler son empreinte publiée dans la [préversion](https://github.com/Driccine/hiveos-custom-miners/releases/tag/atho-v1.0.1-hive.2). Lire le script puis le lancer avec Bash.
+2. Sur la VM, avec le compte habituel disposant de sudo, télécharger le script et contrôler son empreinte publiée dans la [préversion](https://github.com/Driccine/hiveos-custom-miners/releases/tag/atho-v1.0.1-hive.3). Lire le script puis le lancer avec Bash.
 
 ```bash
-base=https://github.com/Driccine/hiveos-custom-miners/releases/download/atho-v1.0.1-hive.2
+base=https://github.com/Driccine/hiveos-custom-miners/releases/download/atho-v1.0.1-hive.3
 mkdir -p "$HOME/atho-setup" && cd "$HOME/atho-setup" || exit 1
 curl -fLSs "$base/install-vm.sh" -o install-vm.sh && curl -fLSs "$base/SHA256SUMS" -o SHA256SUMS && grep -E '  install-vm.sh$' SHA256SUMS | sha256sum -c -
 ```

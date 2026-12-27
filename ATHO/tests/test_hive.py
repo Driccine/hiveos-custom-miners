@@ -53,7 +53,7 @@ class HiveHooks(unittest.TestCase):
           printf '%s\\n' "$CUSTOM_NAME" "$CUSTOM_VERSION" "$CUSTOM_CONFIG_FILENAME" "$CUSTOM_LOG_BASENAME"
         ''')
         self.assertEqual(result.stdout.splitlines(), [
-            'athosolo', '1.0.1_hive.2', '/hive/miners/custom/athosolo/wallet.txt',
+            'athosolo', '1.0.1_hive.3', '/hive/miners/custom/athosolo/wallet.txt',
             '/var/log/miner/custom/athosolo'])
 
     def test_local_shell_variables_and_atomic_replacement(self):
@@ -163,7 +163,7 @@ class HiveHooks(unittest.TestCase):
         for value in (0, 3, 125000006):
             self.rate.write_text(str(value) + '\n')
             self.assertEqual(self.stats(), (value / 1000, {
-                'hs': [value], 'hs_units': 'hs', 'algo': 'sha3-384', 'ver': '1.0.1_hive.2'}))
+                'hs': [value], 'hs_units': 'hs', 'algo': 'sha3-384', 'ver': '1.0.1_hive.3'}))
 
     def test_multi_stats_per_gpu_liveness_and_bus_order(self):
         self.assertEqual(self.config(url=VM_RPC, extra='--vm --rig 4').returncode, 0)
@@ -180,7 +180,7 @@ class HiveHooks(unittest.TestCase):
         self.rates.write_text(json.dumps(rows))
         self.assertEqual(self.stats(), (12345.801, {
             'hs': [123, 0, 0, 12345678, 0], 'bus_numbers': [10, 1, 7, 8, 254],
-            'hs_units': 'hs', 'algo': 'sha3-384', 'ver': '1.0.1_hive.2'}))
+            'hs_units': 'hs', 'algo': 'sha3-384', 'ver': '1.0.1_hive.3'}))
         self.rates.write_text(json.dumps([dict(r, ts=0) for r in rows]))
         khs, stats = self.stats()
         self.assertEqual(khs, 0)

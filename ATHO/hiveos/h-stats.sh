@@ -5,7 +5,7 @@ stats=null
 athosolo_stats() {
     local dir sample
     dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || return 0
-    if sample=$(python3 -B - "$dir" "${CUSTOM_VERSION:-1.0.1_hive.2}" <<'PY'
+    if sample=$(python3 -B - "$dir" "${CUSTOM_VERSION:-1.0.1_hive.3}" <<'PY'
 import json
 import os
 import re
