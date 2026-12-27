@@ -26,6 +26,9 @@ root=${roots[0]%/crates/atho-node/src/mining_backend.rs}
 rustup toolchain install 1.95.0 --profile minimal --no-self-update
 rust=$(dirname "$(dirname "$(rustup which --toolchain 1.95.0 rustc)")")
 docker build --pull -t athosolo-builder:1.0.1 - < Dockerfile
+docker run --rm --network=none --user "$(id -u):$(id -g)" -e HOME=/tmp -w /tmp \
+  -v "$PWD/vm:/vm:ro" athosolo-builder:1.0.1 bash -ec \
+  'source /vm/install-vm.sh; openssl version; identity 127.0.0.1 test'
 docker run --rm --user "$(id -u):$(id -g)" \
   -v "$rust:/rust:ro" -v "$root:/source" -v "$work/out:/output" \
   -v "$PWD/compile.sh:/compile.sh:ro" -w /source \

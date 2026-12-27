@@ -32,10 +32,23 @@ PY
 
 identity() {
     local host=$1 wallet=$2 role
-    openssl req -new -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
-      -subj '/CN=ATHO VM Local CA' -days 1825 -sha256 -keyout ca.key -out ca.crt \
-      -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' \
-      -addext 'keyUsage=critical,keyCertSign,cRLSign' >/dev/null 2>&1
+    # Do not combine distribution v3_ca defaults with -addext on OpenSSL 1.1.1.
+    cat > ca.cnf <<'OPENSSL'
+[req]
+distinguished_name = dn
+prompt = no
+x509_extensions = issuer
+[dn]
+CN = ATHO VM Local CA
+[issuer]
+basicConstraints = critical,CA:TRUE,pathlen:0
+keyUsage = critical,keyCertSign,cRLSign
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid:always
+OPENSSL
+    openssl req -config ca.cnf -new -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+      -days 1825 -sha256 -keyout ca.key -out ca.crt >/dev/null 2>&1
+    openssl verify -CAfile ca.crt ca.crt
     for role in server client; do
         openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
           -subj "/CN=atho-$role" -keyout "$role.key" -out "$role.csr" >/dev/null 2>&1
