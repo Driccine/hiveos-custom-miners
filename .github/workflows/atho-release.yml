@@ -48,12 +48,12 @@ jobs:
           tag=atho-v1.0.1-hive.1
           asset=athosolo-1.0.1_hive.1.tar.gz
           sha256sum -c SHA256SUMS
-          gh release create "$tag" "$asset" Flight-Sheet-ATHO-VM.json Flight-Sheet-ATHO.json install-vm.sh SHA256SUMS \
+          gh release create "$tag" "$asset" Flight-Sheet-ATHO-VM.json Flight-Sheet-ATHO.json install-vm.sh atho-link.sh SHA256SUMS \
             --target "$GITHUB_SHA" --prerelease --latest=false \
             --title 'ATHO · HiveOS et nœud Ubuntu · 1.0.1_hive.1' \
-            --notes 'Minage solo sur le premier GPU NVIDIA OpenCL. Choisir la fiche VM après installation du nœud et du profil privé. La fiche locale démarre un nœud sur le rig. Base Atho Core v1.0.1 modifiée pour désactiver le repli CPU en mode GPU et mesurer le débit. Tests hors ligne. À valider sur matériel et réseau réels. [Guide et sources](https://github.com/Driccine/hiveos-custom-miners/tree/atho-v1.0.1-hive.1/ATHO).'
+            --notes 'Minage solo sur le premier GPU NVIDIA OpenCL. Pour un nœud déjà actif, utiliser atho-link.sh et la fiche VM. Réserver install-vm.sh aux machines vierges. La fiche locale démarre un nœud sur le rig. Base Atho Core v1.0.1 modifiée pour désactiver le repli CPU en mode GPU et mesurer le débit. Tests hors ligne. À valider sur matériel et réseau réels. [Guide et sources](https://github.com/Driccine/hiveos-custom-miners/tree/atho-v1.0.1-hive.1/ATHO).'
           mkdir check
-          for name in "$asset" Flight-Sheet-ATHO-VM.json Flight-Sheet-ATHO.json install-vm.sh SHA256SUMS; do
+          for name in "$asset" Flight-Sheet-ATHO-VM.json Flight-Sheet-ATHO.json install-vm.sh atho-link.sh SHA256SUMS; do
             curl -fsSL --retry 5 --retry-all-errors --max-time 120 \
               "https://github.com/$GH_REPO/releases/download/$tag/$name" -o "check/$name"
           done

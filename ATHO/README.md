@@ -4,7 +4,22 @@ Version expérimentale 1.0.1_hive.1, x86-64, Python 3.8 ou plus récent, glibc 2
 
 **Un seul rig, un seul GPU.** Deux mineurs connectés au même nœud avec ce profil risquent de refaire le même travail. Sur un rig à plusieurs GPU, la fiche remplace la fiche active et les autres cartes peuvent rester inactives. Le minage solo ne produit aucune share de pool. Seul un bloc accepté donne droit à une récompense, avec 200 confirmations de maturité. Utiliser une adresse de réception dédiée et garder les mots de récupération hors du rig et de la VM.
 
-## Nœud dans une VM Ubuntu
+## VM déjà synchronisée dans ~/atho
+
+Garder le nœud actif, le RPC sur 127.0.0.1:9010 et le répertoire ~/atho/data. Le cookie du nœud doit exister dans data/mainnet. Utiliser uniquement le fichier atho-link.sh de la [préversion](https://github.com/Driccine/hiveos-custom-miners/releases/tag/atho-v1.0.1-hive.1) et comparer son empreinte avec SHA256SUMS. Exécuter sur chaque machine le bloc de téléchargement, puis la commande qui la concerne. Remplacer IP_VM, UTILISATEUR et ADRESSE_ATHO par les valeurs du réseau privé et l’adresse publique déjà configurée.
+
+```bash
+base=https://github.com/Driccine/hiveos-custom-miners/releases/download/atho-v1.0.1-hive.1
+curl -fsSL "$base/atho-link.sh" -o atho-link.sh && curl -fsSL "$base/SHA256SUMS" -o SHA256SUMS && grep -E '  atho-link.sh$' SHA256SUMS | sha256sum -c -
+```
+
+Sur la VM, avec le compte du nœud et sans sudo, exécuter `bash atho-link.sh vm IP_VM ADRESSE_ATHO`. La passerelle vérifie le bénéficiaire, reconfirme cette même adresse, teste l’accès au modèle de bloc et affiche « ATHO VM OK ». Elle se lance manuellement, sans créer de service. Après un redémarrage, relancer le nœud habituel puis `~/atho/bridge/bridge-only.sh on`. Utiliser `status` pour le contrôle et `off` pour arrêter uniquement la passerelle. Les certificats restent sur place. Garder le dossier privé. Prévoir le renouvellement des certificats après 825 jours ou en cas de changement d’IP.
+
+Sur le rig de test, en root, exécuter `bash atho-link.sh rig UTILISATEUR@IP_VM`. Contrôler l’empreinte SSH de la VM au premier accès. Le script vérifie l’archive et le premier GPU NVIDIA, récupère une seule fois le profil confidentiel par SCP, teste le RPC et demande un modèle de bloc. Il conserve le profil dans /etc/athosolo/rig.json uniquement après succès. La fiche active reste inchangée. Le réseau privé doit permettre au rig d’atteindre la VM en SSH et sur TCP 19011. Ne pas publier ces ports sur Internet.
+
+Attendre « ATHO RIG OK ». Dans HiveOS, ajouter si nécessaire le coin ATHO et son wallet avec la même adresse publique. Importer **Flight-Sheet-ATHO-VM.json**, sélectionner le wallet et conserver `%WAL%`, `127.0.0.1:19010` et `--vm`. Appliquer à un seul rig. Le port 19010 est local au rig. Le profil confidentiel permet de joindre la passerelle de la VM par TLS mutuel. Ne jamais coller le profil dans la fiche.
+
+## Installation distincte sur une VM vierge
 
 1. Utiliser Ubuntu 20.04 ou plus récent, sur un réseau privé commun au rig et à la VM. Réserver son IPv4 privée. Contrôler l'espace libre pour la croissance de la chaîne. Le nœud a besoin de connexions sortantes. Il ne faut publier aucun port sur Internet.
 2. Sur la VM, avec le compte habituel disposant de sudo, télécharger le script et contrôler son empreinte publiée dans la [préversion](https://github.com/Driccine/hiveos-custom-miners/releases/tag/atho-v1.0.1-hive.1). Lire le script puis le lancer avec Bash.
@@ -33,7 +48,7 @@ Le RPC administratif reste sur 127.0.0.1:9010 dans la VM. La passerelle du rig s
 
 ## Contrôles
 
-Sur la VM, vérifier les services puis chercher `network=atho-mainnet`, `chain_synced=true`, des pairs et une hauteur positive qui progresse.
+Pour l’installation avec services sur une VM vierge uniquement, vérifier les services puis chercher `network=atho-mainnet`, `chain_synced=true`, des pairs et une hauteur positive qui progresse.
 
 ```bash
 systemctl is-active atho-node atho-bridge

@@ -147,6 +147,12 @@ def synced(status):
             and bool(re.fullmatch(r"[1-9][0-9]*", status.get("block_count", ""))))
 
 
+def supported_gpu(probe):
+    return (probe.get("gpu_backend") == "opencl" and probe.get("gpu_usable") == "true"
+            and probe.get("gpu_device_type") == "gpu" and probe.get("gpu_supports_fixed") == "true"
+            and "nvidia" in probe.get("gpu_vendor", "").lower())
+
+
 def supervise(data, address, stop_path, bridge_rpc=None):
     remote = bridge_rpc is not None
     rpc = bridge_rpc if remote else "%s:%d" % (HOST, PORT)
@@ -168,9 +174,7 @@ def supervise(data, address, stop_path, bridge_rpc=None):
     if not Path(env["ATHO_GPU_KERNEL_PATH"]).is_file():
         raise RuntimeError("Fichier OpenCL sha3_384.cl manquant.")
     probe = query(mine_cmd + ["--probe-gpu"], env, 25)
-    if (probe.get("gpu_backend") != "opencl" or probe.get("gpu_usable") != "true"
-            or probe.get("gpu_device_type") != "gpu" or probe.get("gpu_supports_fixed") != "true"
-            or "nvidia" not in probe.get("gpu_vendor", "").lower()):
+    if not supported_gpu(probe):
         raise RuntimeError("Premier GPU OpenCL NVIDIA indisponible. Vérifie le pilote et clinfo.")
     print("GPU détecté", re.sub(r"[^a-zA-Z0-9 .()+_-]", "", probe.get("gpu_device_name", ""))[:100])
     if STOP:

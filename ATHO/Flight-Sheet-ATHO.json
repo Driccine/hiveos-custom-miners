@@ -4,7 +4,6 @@
   "items": [
     {
       "coin": "ATHO",
-      "pool": "configure_in_miner",
       "pool_ssl": false,
       "pool_urls": ["127.0.0.1:9010"],
       "pool_geo": [],

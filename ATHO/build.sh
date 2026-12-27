@@ -39,3 +39,16 @@ for bin in athod atho-mine atho-cli; do
   test "$(printf '%s\n' "$ver" GLIBC_2.31 | sort -V | tail -1)" = GLIBC_2.31
 done
 bash package.sh "$work/out"
+mkdir "$work/pkg"
+tar -xzf dist/athosolo-1.0.1_hive.1.tar.gz -C "$work/pkg"
+vectors=tests/vectors/dual_signature_addresses_v1.json
+if [[ -f $root/$vectors ]]; then
+  cp "$root/$vectors" "$work/vectors.json"
+else
+  curl -fsSL --retry 3 "https://raw.githubusercontent.com/Atho-Labs/Atho-Core/4983bd447d2076f195f9e55b595fab81c9eafbbb/$vectors" -o "$work/vectors.json"
+fi
+echo "c684d8ca1ad8d388cbb556a2bb7cbd96ebccc90eafa210f3678f92578aa5f359  $work/vectors.json" | sha256sum -c -
+docker run --rm --network=none --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    -v "$work/pkg/athosolo:/pkg:ro" -v "$work/vectors.json:/vectors.json:ro" \
+    -v "$PWD/tests:/tests:ro" -v "$PWD/vm:/vm:ro" \
+    athosolo-builder:1.0.1 python3 -B -u /tests/smoke_node.py

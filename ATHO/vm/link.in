@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Generated from the ATHO sources. No profile or private information is bundled.
+set -euo pipefail
+umask 077
+export PYTHONUTF8=1
+die() { printf 'ATHO | %s\n' "$*" >&2; exit 1; }
+python3 -c 'import sys; sys.exit(sys.version_info < (3,8))' || die 'Python 3.8 ou plus récent requis.'
+case ${1:-} in
+  vm)
+    (( EUID != 0 )) || die 'Sur la VM, utiliser le compte du nœud sans sudo.'
+    [[ -f $HOME/atho/data/mainnet/.cookie ]] || die 'Lancer d’abord le nœud ATHO habituel.'
+    dir="$HOME/atho/bridge"
+    [[ ! -L $dir ]] || die 'Répertoire de destination incorrect.'
+    install -d -m700 "$dir"
+    stage=$(mktemp -d "$dir/.link.XXXXXXXX")
+    trap 'rm -rf -- "$stage"' EXIT
+    cat > "$stage/bridge.py" <<'PYBRIDGE'
+@BRIDGE@
+PYBRIDGE
+    cat > "$stage/bridge-only.sh" <<'BASHBRIDGE'
+@CONTROLLER@
+BASHBRIDGE
+    chmod 700 "$stage/bridge-only.sh"
+    for f in bridge.py bridge-only.sh; do
+      if [[ -e "$dir/$f" || -L "$dir/$f" ]]; then
+        [[ ! -L "$dir/$f" ]] && cmp -s "$stage/$f" "$dir/$f" || die "Version locale différente de $f, aucun écrasement."
+      fi
+    done
+    for f in bridge.py bridge-only.sh; do
+      if [[ ! -e "$dir/$f" ]]; then mv -T "$stage/$f" "$dir/$f"; fi
+    done
+    bash "$dir/bridge-only.sh" on "${2:-}" "${3:-}"
+    ;;
+  rig)
+    (( EUID == 0 )) || die 'Ouvrir le terminal root du rig HiveOS.'
+    [[ ${2:-} =~ ^[a-z_][a-z0-9_-]*@[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 'Indiquer utilisateur@IPv4_VM.'
+    for tool in curl scp sha256sum tar; do command -v "$tool" >/dev/null || die "Commande requise absente — $tool"; done
+    [[ $(uname -m) == x86_64 ]] || die 'Le rig doit être x86-64.'
+    dir=/etc/athosolo
+    [[ ! -L $dir ]] || die 'Répertoire de profil incorrect.'
+    install -d -m700 "$dir"
+    stage=$(mktemp -d "$dir/.check.XXXXXXXX")
+    trap 'rm -rf -- "$stage"' EXIT
+    cd "$stage"
+    url=https://github.com/Driccine/hiveos-custom-miners/releases/download/atho-v1.0.1-hive.1/athosolo-1.0.1_hive.1.tar.gz
+    curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 180 "$url" -o pkg.tar.gz
+    echo '@DIGEST@  pkg.tar.gz' | sha256sum -c -
+    tar xzf pkg.tar.gz --no-same-owner
+    cd athosolo
+    python3 -B - <<'PYGPU'
+@PROBE@
+PYGPU
+    if [[ -L $dir/rig.json ]]; then die 'Profil symbolique refusé.'; fi
+    if [[ -e $dir/rig.json ]]; then
+      [[ -f $dir/rig.json && -O $dir/rig.json ]] || die 'Profil local inattendu.'
+      install -m600 "$dir/rig.json" ../rig.json
+    else
+      scp -o ConnectTimeout=10 "$2:atho/bridge/atho-rig.json" ../rig.json
+      chmod 600 ../rig.json
+    fi
+    python3 -B - "${2#*@}" <<'PYREMOTE'
+@REMOTE@
+PYREMOTE
+    if [[ ! -e $dir/rig.json ]]; then ln ../rig.json "$dir/rig.json"; fi
+    chmod 600 "$dir/rig.json"
+    echo 'ATHO RIG OK | Tu peux importer la fiche VM. Aucun mineur en cours n’a été arrêté.'
+    ;;
+  *) die 'Utilisation : vm IPv4_VM [adresse_ATHO] | rig utilisateur@IPv4_VM' ;;
+esac
